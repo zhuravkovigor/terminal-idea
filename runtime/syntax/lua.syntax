@@ -1,0 +1,12 @@
+# Lua
+name = Lua
+files = *.lua
+shebang = lua luajit
+block_comment = --[[ ]]
+line_comment = --
+string = "
+string = '
+string = [[ ]] noescape multiline
+keywords = and break do else elseif end for function goto if in local not or repeat return then
+keywords = until while
+constants = true false nil self

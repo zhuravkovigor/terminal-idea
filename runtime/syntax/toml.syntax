@@ -1,0 +1,10 @@
+# TOML
+name = TOML
+files = *.toml Cargo.lock Pipfile
+line_comment = # word
+string = """ multiline
+string = ''' noescape multiline
+string = "
+string = ' noescape
+functions = no
+constants = true false inf nan

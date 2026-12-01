@@ -1,0 +1,20 @@
+# C++
+name = C++
+files = *.cpp *.cc *.cxx *.c++ *.hpp *.hh *.hxx *.h++ *.ipp *.tpp
+line_comment = //
+block_comment = /* */
+string = " escape=\
+string = ' escape=\ single
+preprocessor = #
+keywords = alignas alignof and asm auto break case catch class concept const consteval constexpr
+keywords = constinit const_cast continue co_await co_return co_yield decltype default delete do
+keywords = dynamic_cast else enum explicit export extern final for friend goto if inline mutable
+keywords = namespace new noexcept not operator or override private protected public register
+keywords = reinterpret_cast requires return sizeof static static_assert static_cast struct switch
+keywords = template this thread_local throw try typedef typeid typename union using virtual
+keywords = volatile while xor
+types = void bool char char8_t char16_t char32_t wchar_t short int long float double signed
+types = unsigned size_t ptrdiff_t int8_t int16_t int32_t int64_t uint8_t uint16_t uint32_t
+types = uint64_t string string_view vector map unordered_map set unordered_set array optional
+types = variant unique_ptr shared_ptr weak_ptr pair tuple function span
+constants = nullptr NULL true false std

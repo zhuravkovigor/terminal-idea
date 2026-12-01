@@ -1,0 +1,14 @@
+# Rust
+name = Rust
+files = *.rs
+line_comment = //
+block_comment = /* */ nested
+string = "
+# 'a' is a character; 'a in fn f<'a> is a lifetime, not a string.
+string = ' single
+keywords = as async await break const continue crate dyn else enum extern fn for if impl in let
+keywords = loop match mod move mut pub ref return self Self static struct super trait type
+keywords = unsafe use where while union macro_rules
+types = i8 i16 i32 i64 i128 isize u8 u16 u32 u64 u128 usize f32 f64 bool char str String Vec
+types = Option Result Box Rc Arc RefCell Cell HashMap HashSet BTreeMap
+constants = true false None Some Ok Err

@@ -1,0 +1,19 @@
+# TypeScript
+name = TypeScript
+files = *.ts *.tsx *.mts *.cts
+shebang = ts-node tsx
+line_comment = //
+block_comment = /* */
+string = "
+string = '
+string = ` multiline
+word_chars = $
+keywords = abstract as asserts async await break case catch class const continue debugger
+keywords = declare default delete do else enum export extends finally for function get if
+keywords = implements import in infer instanceof interface is keyof let namespace new of
+keywords = override private protected public readonly return satisfies set static super switch
+keywords = this throw try type typeof unique var void while with yield
+types = string number boolean any unknown never void object symbol bigint Array Object String
+types = Number Boolean Map Set Promise Date RegExp Error Record Partial Required Readonly Pick
+types = Omit ReturnType
+constants = true false null undefined NaN Infinity console

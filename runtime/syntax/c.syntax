@@ -1,0 +1,17 @@
+# C. Format of this file: docs/syntax.md
+name = C
+files = *.c *.h
+line_comment = //
+block_comment = /* */
+string = " escape=\
+string = ' escape=\ single
+preprocessor = #
+keywords = auto break case const continue default do else enum extern for goto if inline
+keywords = register restrict return sizeof static struct switch typedef union volatile while
+keywords = alignas alignof constexpr static_assert thread_local typeof typeof_unqual
+keywords = _Alignas _Alignof _Atomic _Generic _Noreturn _Static_assert _Thread_local
+types = void char short int long float double signed unsigned bool _Bool _Complex
+types = size_t ssize_t ptrdiff_t intptr_t uintptr_t intmax_t uintmax_t off_t pid_t
+types = int8_t int16_t int32_t int64_t uint8_t uint16_t uint32_t uint64_t
+types = wchar_t char8_t char16_t char32_t FILE va_list
+constants = NULL nullptr true false EOF stdin stdout stderr errno

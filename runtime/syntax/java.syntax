@@ -1,0 +1,15 @@
+# Java
+name = Java
+files = *.java
+line_comment = //
+block_comment = /* */
+string = """ multiline
+string = "
+string = ' single
+keywords = abstract assert break case catch class const continue default do else enum extends
+keywords = final finally for goto if implements import instanceof interface native new package
+keywords = permits private protected public record return sealed static strictfp super switch
+keywords = synchronized this throw throws transient try var void volatile while yield
+types = boolean byte char short int long float double String Object Integer Long Double Boolean
+types = List Map Set ArrayList HashMap HashSet Optional
+constants = true false null

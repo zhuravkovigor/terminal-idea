@@ -95,6 +95,11 @@ void buffer_undo_end(Buffer *b);
 /* True if the text differs from the last save (or load). Undoing back to the
  * saved state makes it unmodified again. */
 bool buffer_is_modified(const Buffer *b);
+
+/* The lowest offset changed (by edits, undo or redo) since the previous call;
+ * false if nothing changed. Used by the highlighter to know which lines to
+ * re-highlight: everything before that offset is untouched. */
+bool buffer_take_change(Buffer *b, size_t *from);
 void buffer_mark_saved(Buffer *b);
 
 #endif

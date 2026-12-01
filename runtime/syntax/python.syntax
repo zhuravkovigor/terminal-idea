@@ -1,0 +1,15 @@
+# Python
+name = Python
+files = *.py *.pyw *.pyi SConstruct SConscript
+shebang = python python3 python2
+line_comment = #
+# Triple quotes first, so """ is not read as an empty "" string.
+string = """ multiline
+string = ''' multiline
+string = "
+string = '
+keywords = and as assert async await break case class continue def del elif else except
+keywords = finally for from global if import in is lambda match nonlocal not or pass raise
+keywords = return try while with yield
+types = int float complex str bytes bytearray bool list dict set frozenset tuple object type
+constants = True False None self cls NotImplemented Ellipsis __name__ __file__ __main__

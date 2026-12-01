@@ -1,0 +1,13 @@
+# Shell scripts (sh, bash, zsh)
+name = Shell
+files = *.sh *.bash *.zsh *.ksh .bashrc .bash_profile .bash_aliases .profile .zshrc .zprofile
+shebang = sh bash zsh ksh dash ash
+# '#' starts a comment only at the start of a word: echo ${#x} is not one.
+line_comment = # word
+string = " multiline
+string = ' noescape multiline
+word_chars = -
+keywords = if then else elif fi case esac for while until do done in function select time
+keywords = return break continue local export readonly declare typeset unset shift exit source
+keywords = alias set trap eval exec
+constants = true false

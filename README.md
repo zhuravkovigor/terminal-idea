@@ -13,7 +13,7 @@ It is for people who want the speed and reach of a terminal editor — over SSH,
 inside containers, in tmux — without first learning vim.
 
 > **Status: 0.0.1, early but usable.** `ted FILE` edits and saves files, with
-> selection and the system clipboard. Syntax highlighting is next.
+> selection, the system clipboard and syntax highlighting. Search is next.
 > The vision and roadmap are in [PLAN.md](PLAN.md) (Russian).
 
 ## Goals
@@ -74,6 +74,11 @@ build/ted path/to/file   # a missing file is created on the first save
 | `Ctrl+Q` | quit (asks first if there are unsaved changes) |
 | mouse | click, drag to select, `Shift`+click to extend, double click selects a word, triple click a line, wheel scrolls |
 
+Syntax highlighting is built in for C, C++, Python, JavaScript, TypeScript,
+Go, Rust, Java, Lua, Shell, JSON, YAML, TOML and Makefiles. A language is a
+small text file, not code: see [docs/syntax.md](docs/syntax.md) to add one,
+either to ted itself or just for you in `~/.config/ted/syntax/`.
+
 Typing or pasting replaces the selection. Tabs vs. spaces and LF vs. CRLF line
 endings are detected from the file.
 
@@ -104,6 +109,8 @@ shortcut "doesn't work" in a particular terminal or inside tmux.
 | `src/render.c` | Screen renderer: the UI draws each frame into a cell grid; only the cells that changed since the last frame are sent to the terminal, inside a synchronized update (no flicker). Handles wide CJK/emoji characters and combining marks. |
 | `src/layout.c` | Lays a line out on screen columns: tabs, wide characters, grapheme clusters (the cursor never lands inside "é" or an emoji sequence), word boundaries. |
 | `src/editor.c` | The editor: cursor movement, editing commands, saving, the status bar. Pure logic driven by input events, so it is unit-tested without a terminal; `editor_run` connects it to the real one. |
+| `src/syntax.c` | Syntax highlighting engine: reads language descriptions (`runtime/syntax/*.syntax`, compiled in; `~/.config/ted/syntax/`, loaded at start) and splits a line into coloured spans. |
+| `src/highlight.c` | Incremental highlighting: caches the comment/string state at each line start and recomputes only from the edited line. |
 | `src/clipboard.c` | System clipboard: OSC 52 and local tools (run with a timeout, never touching the terminal). |
 | `src/utf8.c` | UTF-8 encoding/decoding and terminal character widths. |
 | `src/util.c` | `xmalloc`, `fatal`, bounded `bprintf`. |

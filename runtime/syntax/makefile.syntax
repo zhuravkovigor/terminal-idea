@@ -1,0 +1,7 @@
+# Makefiles
+name = Makefile
+files = Makefile makefile GNUmakefile *.mk *.mak
+line_comment = # word
+functions = no
+keywords = ifeq ifneq ifdef ifndef else endif include sinclude define endef export unexport
+keywords = override private vpath

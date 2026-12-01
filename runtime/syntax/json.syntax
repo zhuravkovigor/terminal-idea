@@ -1,0 +1,8 @@
+# JSON (and JSON with comments)
+name = JSON
+files = *.json *.jsonc *.json5 .babelrc .eslintrc .prettierrc
+line_comment = //
+block_comment = /* */
+string = "
+functions = no
+constants = true false null

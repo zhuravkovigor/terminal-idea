@@ -55,10 +55,15 @@ struct Buffer {
     Node *root;
     uint64_t rng;
     History hist;
+    size_t changed_from; /* lowest offset edited since buffer_take_change(); SIZE_MAX = none */
 };
 
 static inline size_t bt_len(const Node *n) {
     return n ? n->sub_len : 0;
+}
+
+static inline void note_change(Buffer *b, size_t pos) {
+    if (pos < b->changed_from) b->changed_from = pos;
 }
 
 /* Tree primitives (buffer.c). */

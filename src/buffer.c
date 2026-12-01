@@ -175,6 +175,7 @@ Buffer *buffer_new(void) {
     memset(b, 0, sizeof *b);
     b->rng = 0x9E3779B97F4A7C15ULL;
     undo_init(b);
+    b->changed_from = SIZE_MAX;
     return b;
 }
 
@@ -240,6 +241,7 @@ void buffer_insert(Buffer *b, size_t pos, const char *text, size_t len) {
     if (!extend_last(left, start, len, nlf))
         left = bt_merge(left, node_new(b, SRC_ADD, start, len));
     b->root = bt_merge(left, right);
+    note_change(b, pos);
     undo_record_insert(b, pos, len, (unsigned char)text[0], prev);
 }
 
@@ -252,6 +254,7 @@ void buffer_delete(Buffer *b, size_t pos, size_t len) {
     bt_split(b, b->root, pos, &left, &mid);
     bt_split(b, mid, len, &mid, &right);
     b->root = bt_merge(left, right);
+    note_change(b, pos);
     undo_record_delete(b, pos, mid); /* the history keeps the removed pieces */
 }
 
@@ -509,4 +512,11 @@ fail_keep_tmp:
     free(target);
     errno = e;
     return -1;
+}
+
+bool buffer_take_change(Buffer *b, size_t *from) {
+    if (b->changed_from == SIZE_MAX) return false;
+    *from = b->changed_from;
+    b->changed_from = SIZE_MAX;
+    return true;
 }

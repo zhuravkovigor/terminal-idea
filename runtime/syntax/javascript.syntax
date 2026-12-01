@@ -1,0 +1,16 @@
+# JavaScript
+name = JavaScript
+files = *.js *.mjs *.cjs *.jsx
+shebang = node nodejs deno bun
+line_comment = //
+block_comment = /* */
+string = "
+string = '
+string = ` multiline
+word_chars = $
+keywords = async await break case catch class const continue debugger default delete do else
+keywords = export extends finally for function if import in instanceof let new of return static
+keywords = super switch this throw try typeof var void while with yield get set
+types = Array Object String Number Boolean Map Set WeakMap WeakSet Promise Date RegExp Error
+types = Symbol BigInt JSON Math Reflect Proxy Intl
+constants = true false null undefined NaN Infinity console window document globalThis

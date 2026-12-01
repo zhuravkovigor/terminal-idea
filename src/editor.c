@@ -1,6 +1,8 @@
 #include "editor.h"
 #include "clipboard.h"
+#include "highlight.h"
 #include "layout.h"
+#include "syntax.h"
 #include "term.h"
 #include "utf8.h"
 #include "util.h"
@@ -20,8 +22,20 @@ enum {
     MULTI_CLICK_MS = 400     /* double / triple click interval */
 };
 
-static const Style STYLE_TEXT = {};
 static const Style STYLE_SELECTION = {.fg = COLOR_IDX(255), .bg = COLOR_IDX(25)};
+
+/* Colours of the token kinds (256-colour palette, readable on dark backgrounds). */
+static const Style STYLE_SYNTAX[HL_COUNT] = {
+    [HL_NONE] = {},
+    [HL_COMMENT] = {.fg = COLOR_IDX(244)},
+    [HL_STRING] = {.fg = COLOR_IDX(114)},
+    [HL_NUMBER] = {.fg = COLOR_IDX(173)},
+    [HL_KEYWORD] = {.fg = COLOR_IDX(170)},
+    [HL_TYPE] = {.fg = COLOR_IDX(80)},
+    [HL_CONSTANT] = {.fg = COLOR_IDX(209)},
+    [HL_PREPROC] = {.fg = COLOR_IDX(176)},
+    [HL_FUNCTION] = {.fg = COLOR_IDX(75)},
+};
 static const Style STYLE_GUTTER = {.fg = COLOR_IDX(243)};
 static const Style STYLE_GUTTER_CURRENT = {.fg = COLOR_IDX(252)};
 static const Style STYLE_EMPTY = {.fg = COLOR_IDX(238)};
@@ -63,6 +77,8 @@ struct Editor {
     long long last_click_ms;
     size_t last_click_pos;
     int clicks; /* 1, 2 (word) or 3 (line) */
+
+    Highlighter hl; /* syntax colours; hl.syn is nullptr for plain text */
 };
 
 /* ------------------------------------------------------------------------ */
@@ -766,10 +782,15 @@ void editor_handle(Editor *e, const InputEvent *ev) {
 static void draw_line(Editor *e, Screen *s, int row, int x0, int width, size_t line,
                       size_t sel_from, size_t sel_to) {
     size_t start = load_line(e, line), pos = 0;
+    const HlSpans *spans = highlighter_line(&e->hl, e->buf, line, e->line.data, e->line.len);
+    size_t span = 0;
     int col = 0;
     Glyph g;
     int right = e->left + width;
     while (layout_next(e->line.data, e->line.len, &pos, &col, TAB_WIDTH, &g)) {
+        while (span < spans->n && spans->v[span].end <= g.start) span++;
+        HlClass cls =
+            span < spans->n && spans->v[span].start <= g.start ? spans->v[span].cls : HL_NONE;
         if (g.col + g.width <= e->left) continue;
         if (g.col >= right) break;
         bool selected = start + g.start >= sel_from && start + g.start < sel_to;
@@ -783,7 +804,7 @@ static void draw_line(Editor *e, Screen *s, int row, int x0, int width, size_t l
             continue;
         }
         screen_put(s, row, x0 + g.col - e->left, e->line.data + g.start, g.len,
-                   selected ? STYLE_SELECTION : STYLE_TEXT);
+                   selected ? STYLE_SELECTION : STYLE_SYNTAX[cls]);
     }
     /* A selected line break shows as one highlighted cell after the text. */
     size_t brk = start + e->line.len;
@@ -817,9 +838,11 @@ static void draw_status(Editor *e, Screen *s) {
     char pos[96];
     size_t a, b, chars = 0;
     if (sel_range(e, &a, &b)) buffer_for_each_chunk(e->buf, a, b - a, count_chunk_chars, &chars);
-    int n = chars ? snprintf(pos, sizeof pos, "  Ln %zu, Col %d (%zu selected) ", cur_line(e) + 1,
-                             col_at(e, e->cur) + 1, chars)
-                  : snprintf(pos, sizeof pos, "  Ln %zu, Col %d ", cur_line(e) + 1,
+    const char *lang = e->hl.syn ? syntax_name(e->hl.syn) : "";
+    const char *gap = e->hl.syn ? "  " : "";
+    int n = chars ? snprintf(pos, sizeof pos, "  %s%sLn %zu, Col %d (%zu selected) ", lang, gap,
+                             cur_line(e) + 1, col_at(e, e->cur) + 1, chars)
+                  : snprintf(pos, sizeof pos, "  %s%sLn %zu, Col %d ", lang, gap, cur_line(e) + 1,
                              col_at(e, e->cur) + 1);
     if (n <= 0) return;
     const char *hint = " Ctrl+S save  Ctrl+Q quit ";
@@ -834,6 +857,9 @@ static void draw_status(Editor *e, Screen *s) {
 }
 
 void editor_draw(Editor *e, Screen *s) {
+    size_t changed;
+    if (buffer_take_change(e->buf, &changed))
+        highlighter_invalidate(&e->hl, buffer_line_of(e->buf, changed));
     screen_clear(s);
     size_t lines = buffer_line_count(e->buf), current = cur_line(e);
     int number_width = digits(lines), x0 = gutter_width(e), width = text_cols(e);
@@ -901,6 +927,17 @@ static Editor *editor_alloc(const char *path, Buffer *buf, bool is_new) {
         e->name = "[untitled]";
     }
     detect_style(e);
+
+    Str errors = {};
+    syntax_init(&errors);
+    load_line(e, 0);
+    highlighter_init(&e->hl, syntax_find(path, e->line.data, e->line.len));
+    if (errors.len) { /* a broken user syntax file: say so, keep working */
+        char *nl = strchr(errors.data, '\n');
+        if (nl) *nl = '\0';
+        set_message(e, true, "Syntax file: %s", errors.data);
+    }
+    str_free(&errors);
     return e;
 }
 
@@ -924,6 +961,7 @@ void editor_free(Editor *e) {
     buffer_free(e->buf);
     str_free(&e->line);
     str_free(&e->clip);
+    highlighter_free(&e->hl);
     free(e->path);
     free(e);
 }

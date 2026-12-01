@@ -47,7 +47,10 @@ ALL_CFLAGS  = $(BASE_CFLAGS) -MMD -MP
 FORMAT_SRC  = $(wildcard src/*.c src/*.h tests/*.c)
 
 SRC      := $(wildcard src/*.c)
-OBJ      := $(SRC:src/%.c=$(BUILD)/%.o)
+# Languages for syntax highlighting: runtime/syntax/*.syntax compiled into the binary.
+SYNTAX   := $(sort $(wildcard runtime/syntax/*.syntax))
+GEN_OBJ  := $(BUILD)/syntax_builtin.o
+OBJ      := $(SRC:src/%.c=$(BUILD)/%.o) $(GEN_OBJ)
 LIB_OBJ  := $(filter-out $(BUILD)/main.o,$(OBJ))
 TEST_SRC := $(wildcard tests/*.c)
 TEST_BIN := $(TEST_SRC:tests/%.c=$(BUILD)/tests/%)
@@ -64,6 +67,12 @@ $(BUILD)/ted: $(OBJ)
 
 $(BUILD)/%.o: src/%.c | $(BUILD)
 	$(CC) $(ALL_CFLAGS) -c $< -o $@
+
+$(BUILD)/syntax_builtin.c: $(SYNTAX) scripts/embed_syntax.sh | $(BUILD)
+	sh scripts/embed_syntax.sh $(SYNTAX) > $@
+
+$(GEN_OBJ): $(BUILD)/syntax_builtin.c
+	$(CC) $(ALL_CFLAGS) -Isrc -c $< -o $@
 
 $(BUILD)/tests/%: tests/%.c $(LIB_OBJ) | $(BUILD)/tests
 	$(CC) $(ALL_CFLAGS) -Isrc $(LDFLAGS) -o $@ $(filter %.c %.o,$^)

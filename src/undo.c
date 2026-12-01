@@ -113,6 +113,7 @@ void undo_record_delete(Buffer *b, size_t pos, Node *removed) {
 
 /* Apply a change in either direction. Returns the end of the text now in place. */
 static size_t change_swap(Buffer *b, Change *c) {
+    note_change(b, c->pos);
     Node *left, *mid, *right;
     bt_split(b, b->root, c->pos, &left, &mid);
     bt_split(b, mid, c->cur_len, &mid, &right);

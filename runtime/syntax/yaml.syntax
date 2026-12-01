@@ -1,0 +1,8 @@
+# YAML
+name = YAML
+files = *.yml *.yaml .clang-format .clang-tidy
+line_comment = # word
+string = "
+string = ' noescape
+functions = no
+constants = true false null yes no on off True False Null
