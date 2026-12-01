@@ -19,8 +19,13 @@
  *   Ctrl+Left/Right                               move by word
  *   Backspace/Delete, Ctrl+Backspace/Delete       delete char / word
  *   Enter (keeps indentation), Tab, Shift+Tab     edit, indent, outdent
- *   Ctrl+S save, Ctrl+Z undo, Ctrl+Y / Ctrl+Shift+Z redo, Ctrl+Q quit
- *   mouse: click to place the cursor, wheel to scroll; paste works as one step.
+ *   Shift + any movement, Ctrl+A                  select
+ *   Ctrl+C / Ctrl+X / Ctrl+V                      copy / cut / paste (the whole line
+ *                                                 when nothing is selected)
+ *   Tab / Shift+Tab on a selection                indent / outdent the lines
+ *   Ctrl+S save, Ctrl+Z undo, Ctrl+Y / Ctrl+Shift+Z redo, Ctrl+Q quit, Esc
+ *   mouse: click, drag, Shift+click, double click (word), triple click (line),
+ *   wheel to scroll; typing or pasting replaces the selection.
  */
 typedef struct Editor Editor;
 
@@ -43,6 +48,12 @@ bool editor_should_quit(const Editor *e);
 Buffer *editor_buffer(Editor *e);
 size_t editor_cursor(const Editor *e);
 const char *editor_message(const Editor *e); /* status-bar message, "" if none */
+
+/* The selection as [*from, *to); false if nothing is selected. */
+bool editor_selection(const Editor *e, size_t *from, size_t *to);
+
+/* After a copy or cut: the copied text, once (for the system clipboard). */
+bool editor_take_copy(Editor *e, const char **text, size_t *len);
 
 /* Run full-screen on the terminal until the user quits. Returns the exit code. */
 [[nodiscard]] int editor_run(const char *path);

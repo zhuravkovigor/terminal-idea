@@ -107,3 +107,17 @@ size_t layout_word_left(const char *s, size_t n, size_t pos) {
     while (pos > 0 && char_class((unsigned char)s[pos - 1]) == cls) pos--;
     return pos;
 }
+
+void layout_word_bounds(const char *s, size_t n, size_t pos, size_t *from, size_t *to) {
+    if (n == 0) {
+        *from = *to = 0;
+        return;
+    }
+    if (pos >= n) pos = n - 1;
+    int cls = char_class((unsigned char)s[pos]);
+    size_t a = pos, b = pos;
+    while (a > 0 && char_class((unsigned char)s[a - 1]) == cls) a--;
+    while (b < n && char_class((unsigned char)s[b]) == cls) b++;
+    *from = a;
+    *to = b;
+}

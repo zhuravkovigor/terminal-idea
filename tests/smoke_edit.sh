@@ -16,7 +16,8 @@ dir=$(mktemp -d "${TMPDIR:-/tmp}/ted-smoke.XXXXXX")
 trap 'rm -rf "$dir"' EXIT INT TERM
 
 # run <file> <keys...>: each key string is sent after a short pause; the raw
-# terminal output is left in $dir/out.raw.
+# terminal output is left in $dir/out.raw. Without DISPLAY / WAYLAND_DISPLAY the
+# editor never touches the real system clipboard of the machine running the test.
 run() {
     file=$1
     shift
@@ -27,7 +28,8 @@ run() {
             sleep 0.15
         done
         sleep 0.3
-    } | TERM=xterm-256color timeout 10 script -qfec "stty rows 12 cols 70; $TED $file" \
+    } | env -u DISPLAY -u WAYLAND_DISPLAY TERM=xterm-256color \
+        timeout 10 script -qfec "stty rows 12 cols 70; $TED $file" \
         /dev/null >"$dir/out.raw" || echo "      (ted did not exit by itself)"
 }
 
@@ -63,6 +65,17 @@ expect_file "$dir/hello.c" \
 printf 'first\nsecond\n' >"$dir/edit.txt"
 run "$dir/edit.txt" "${ESC}[1;5F" 'third line' "$CTRL_Z" "$CTRL_S" "$CTRL_Q"
 expect_file "$dir/edit.txt" 'first\nsecond\nthird' "Ctrl+End, typing and undo by word"
+
+# Select a word with Ctrl+Shift+Right, cut it, paste it at the end of the line.
+printf 'one two\n' >"$dir/clip.txt"
+run "$dir/clip.txt" "${ESC}[1;6C" '\030' "${ESC}[F" '\026' "$CTRL_S" "$CTRL_Q"
+expect_file "$dir/clip.txt" ' twoone' "select, cut and paste"
+if grep -q "$(printf '\033]52;c;b25l')" "$dir/out.raw"; then
+    echo "ok    cut text sent to the system clipboard (OSC 52)"
+else
+    echo "FAIL  cut text sent to the system clipboard (OSC 52)"
+    fail=1
+fi
 
 # Unsaved changes: the first Ctrl+Q only warns, the second quits without saving.
 printf 'keep me\n' >"$dir/guard.txt"

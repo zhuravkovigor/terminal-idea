@@ -1,4 +1,5 @@
 #include "editor.h"
+#include "clipboard.h"
 #include "layout.h"
 #include "term.h"
 #include "utf8.h"
@@ -14,11 +15,13 @@
 enum {
     TAB_WIDTH = 4,
     WHEEL_LINES = 3,
-    UNDO_PAUSE_MS = 1000,   /* a pause in typing starts a new undo step */
-    INDENT_SCAN_LINES = 200 /* lines inspected to guess tabs vs spaces */
+    UNDO_PAUSE_MS = 1000,    /* a pause in typing starts a new undo step */
+    INDENT_SCAN_LINES = 200, /* lines inspected to guess tabs vs spaces */
+    MULTI_CLICK_MS = 400     /* double / triple click interval */
 };
 
 static const Style STYLE_TEXT = {};
+static const Style STYLE_SELECTION = {.fg = COLOR_IDX(255), .bg = COLOR_IDX(25)};
 static const Style STYLE_GUTTER = {.fg = COLOR_IDX(243)};
 static const Style STYLE_GUTTER_CURRENT = {.fg = COLOR_IDX(252)};
 static const Style STYLE_EMPTY = {.fg = COLOR_IDX(238)};
@@ -39,10 +42,12 @@ struct Editor {
     bool crlf;        /* Enter inserts "\r\n" */
     bool use_tabs;    /* Tab inserts '\t' instead of spaces */
 
-    size_t cur;   /* cursor: byte offset, always on a glyph boundary */
-    int want_col; /* column kept by Up/Down; -1 = use the cursor's */
-    size_t top;   /* first visible line */
-    int left;     /* first visible column (horizontal scroll) */
+    size_t cur;    /* cursor: byte offset, always on a glyph boundary */
+    size_t anchor; /* other end of the selection */
+    bool has_sel;  /* selection = [min(anchor, cur), max(anchor, cur)) */
+    int want_col;  /* column kept by Up/Down; -1 = use the cursor's */
+    size_t top;    /* first visible line */
+    int left;      /* first visible column (horizontal scroll) */
     int rows, cols;
 
     char message[160];
@@ -50,6 +55,14 @@ struct Editor {
     bool quit, quit_armed;
     long long last_edit_ms;
     Str line; /* scratch: text of one line */
+
+    Str clip;           /* internal clipboard */
+    bool clip_linewise; /* copied as whole lines (Ctrl+C without a selection) */
+    bool clip_fresh;    /* copied since editor_take_copy() last looked */
+
+    long long last_click_ms;
+    size_t last_click_pos;
+    int clicks; /* 1, 2 (word) or 3 (line) */
 };
 
 /* ------------------------------------------------------------------------ */
@@ -172,6 +185,19 @@ static void move_to(Editor *e, size_t pos) {
     clamp_cursor(e);
 }
 
+static bool sel_range(const Editor *e, size_t *from, size_t *to) {
+    if (!e->has_sel || e->anchor == e->cur) return false;
+    *from = e->anchor < e->cur ? e->anchor : e->cur;
+    *to = e->anchor < e->cur ? e->cur : e->anchor;
+    return true;
+}
+
+static void select_range(Editor *e, size_t from, size_t to) {
+    e->anchor = from;
+    move_to(e, to);
+    e->has_sel = from != e->cur;
+}
+
 static void move_left(Editor *e) {
     size_t line = cur_line(e), start = load_line(e, line);
     if (e->cur == start) {
@@ -258,6 +284,15 @@ static void erase(Editor *e, size_t from, size_t to) {
     e->want_col = -1;
 }
 
+/* Delete the selection, if any. Returns whether there was one. */
+static bool delete_selection(Editor *e) {
+    size_t a, b;
+    bool had = sel_range(e, &a, &b);
+    if (had) erase(e, a, b);
+    e->has_sel = false;
+    return had;
+}
+
 static void backspace(Editor *e) {
     if (e->cur == 0) return;
     size_t line = cur_line(e), start = load_line(e, line), off = e->cur - start;
@@ -324,22 +359,111 @@ static void type_char(Editor *e, uint32_t cp) {
     insert(e, u, utf8_encode(cp, u));
 }
 
-/* Pasted text is one undo step; line breaks follow the file's style. */
+/*
+ * Pasted text replaces the selection and is one undo step; line breaks follow
+ * the file's style. Whole lines copied without a selection are pasted above
+ * the current line, like in most editors.
+ */
 static void paste(Editor *e, const char *text, size_t len) {
+    if (len == 0) return;
+    bool linewise = e->clip_linewise && !e->has_sel && len == e->clip.len &&
+                    memcmp(text, e->clip.data, len) == 0;
     Str s = {};
     size_t from = 0;
     for (size_t i = 0; i < len; i++) {
-        if (text[i] == '\n' && e->crlf) {
+        if (text[i] == '\n' && e->crlf && (i == 0 || text[i - 1] != '\r')) {
             str_append(&s, text + from, i - from);
             str_puts(&s, "\r\n");
             from = i + 1;
         }
     }
     str_append(&s, text + from, len - from);
+
     buffer_undo_break(e->buf);
-    insert(e, s.data, s.len);
+    buffer_undo_begin(e->buf);
+    delete_selection(e);
+    if (linewise) {
+        size_t line_start = buffer_line_start(e->buf, cur_line(e)), keep = e->cur - line_start;
+        e->cur = line_start;
+        insert(e, s.data, s.len);
+        e->cur += keep; /* same place on the line, which moved down */
+    } else {
+        insert(e, s.data, s.len);
+    }
+    buffer_undo_end(e->buf);
     buffer_undo_break(e->buf);
     str_free(&s);
+}
+
+/* Lines touched by the selection (a selection ending at column 0 does not
+ * include that line), or just the cursor's line. */
+static void selected_lines(Editor *e, size_t *first, size_t *last) {
+    size_t a, b;
+    if (!sel_range(e, &a, &b)) {
+        *first = *last = cur_line(e);
+        return;
+    }
+    *first = buffer_line_of(e->buf, a);
+    *last = buffer_line_of(e->buf, b);
+    if (*last > *first && buffer_line_start(e->buf, *last) == b) (*last)--;
+}
+
+/* Tab / Shift+Tab on a multi-line selection: shift every line, keep them selected. */
+static void shift_lines(Editor *e, bool out) {
+    size_t first, last;
+    selected_lines(e, &first, &last);
+    buffer_undo_break(e->buf);
+    buffer_undo_begin(e->buf);
+    for (size_t l = first; l <= last; l++) {
+        size_t start = load_line(e, l), n = 0;
+        if (out) {
+            if (e->line.len > 0 && e->line.data[0] == '\t')
+                n = 1;
+            else
+                while (n < (size_t)TAB_WIDTH && n < e->line.len && e->line.data[n] == ' ') n++;
+            if (n) buffer_delete(e->buf, start, n);
+        } else if (e->line.len > 0) { /* empty lines stay empty */
+            buffer_insert(e->buf, start, e->use_tabs ? "\t" : "    ",
+                          e->use_tabs ? 1 : (size_t)TAB_WIDTH);
+        }
+    }
+    buffer_undo_end(e->buf);
+    buffer_undo_break(e->buf);
+    select_range(e, buffer_line_start(e->buf, first), line_content_end(e, last));
+}
+
+/* Copy (or cut) the selection; without one, the whole current line. */
+static void copy(Editor *e, bool cut) {
+    size_t a, b;
+    bool linewise = !sel_range(e, &a, &b);
+    if (linewise) {
+        size_t line = cur_line(e);
+        a = buffer_line_start(e->buf, line);
+        b = line + 1 < buffer_line_count(e->buf) ? buffer_line_start(e->buf, line + 1)
+                                                 : buffer_length(e->buf);
+        if (a == b) return;
+    }
+    str_clear(&e->clip);
+    str_append(&e->clip, "", 0);
+    buffer_for_each_chunk(e->buf, a, b - a, append_chunk, &e->clip);
+    if (linewise && e->clip.data[e->clip.len - 1] != '\n') /* last line: make it a whole line */
+        str_puts(&e->clip, e->crlf ? "\r\n" : "\n");
+    e->clip_linewise = linewise;
+    e->clip_fresh = true;
+
+    size_t chars = 0;
+    for (size_t i = 0; i < e->clip.len; i++)
+        chars += ((unsigned char)e->clip.data[i] & 0xC0) != 0x80;
+    if (cut) {
+        buffer_undo_break(e->buf);
+        erase(e, a, b);
+        e->has_sel = false;
+        buffer_undo_break(e->buf);
+    }
+    if (linewise)
+        set_message(e, false, cut ? "Cut the line" : "Copied the line");
+    else
+        set_message(e, false, cut ? "Cut %zu characters" : "Copied %zu characters", chars);
 }
 
 /* ------------------------------------------------------------------------ */
@@ -374,33 +498,17 @@ static void undo(Editor *e, bool redo) {
         set_message(e, false, redo ? "Nothing to redo" : "Nothing to undo");
         return;
     }
+    e->has_sel = false;
     move_to(e, at);
 }
 
-static void handle_key(Editor *e, uint32_t key, unsigned mods) {
-    bool ctrl = mods & MOD_CTRL, alt = mods & MOD_ALT, shift = mods & MOD_SHIFT;
+static bool is_movement(uint32_t key) {
+    return key == KEY_LEFT || key == KEY_RIGHT || key == KEY_UP || key == KEY_DOWN ||
+           key == KEY_PAGE_UP || key == KEY_PAGE_DOWN || key == KEY_HOME || key == KEY_END;
+}
 
-    if (key == 'q' && ctrl && !alt) {
-        request_quit(e);
-        return;
-    }
-    e->quit_armed = false;
-
-    if (ctrl && !alt) {
-        switch (key) {
-        case 's': save(e); return;
-        case 'z': undo(e, shift); return;
-        case 'y': undo(e, true); return;
-        case 'h': /* many terminals send Ctrl+Backspace as Ctrl+H */
-            before_edit(e);
-            erase(e, word_target(e, false), e->cur);
-            return;
-        default: break;
-        }
-    }
-
+static void move_key(Editor *e, uint32_t key, bool ctrl, bool alt) {
     long page = text_rows(e) > 1 ? text_rows(e) - 1 : 1;
-    bool moved = true;
     switch (key) {
     case KEY_LEFT:
         if (ctrl || alt)
@@ -436,9 +544,80 @@ static void handle_key(Editor *e, uint32_t key, unsigned mods) {
         else
             move_end(e);
         break;
-    default: moved = false; break;
+    default: break;
     }
-    if (moved) {
+}
+
+/* Start an edit that replaces the selection: deletion + edit are one undo step. */
+static bool begin_replace(Editor *e) {
+    size_t a, b;
+    if (!sel_range(e, &a, &b)) {
+        e->has_sel = false;
+        return false;
+    }
+    buffer_undo_break(e->buf);
+    buffer_undo_begin(e->buf);
+    delete_selection(e);
+    return true;
+}
+
+static void end_replace(Editor *e, bool replaced) {
+    if (!replaced) return;
+    buffer_undo_end(e->buf);
+    buffer_undo_break(e->buf);
+}
+
+static void handle_key(Editor *e, uint32_t key, unsigned mods) {
+    bool ctrl = mods & MOD_CTRL, alt = mods & MOD_ALT, shift = mods & MOD_SHIFT;
+
+    if (key == 'q' && ctrl && !alt) {
+        request_quit(e);
+        return;
+    }
+    e->quit_armed = false;
+
+    if (key == KEY_ESC) {
+        e->has_sel = false;
+        return;
+    }
+
+    if (ctrl && !alt) {
+        switch (key) {
+        case 's': save(e); return;
+        case 'z': undo(e, shift); return;
+        case 'y': undo(e, true); return;
+        case 'a':
+            select_range(e, 0, buffer_length(e->buf));
+            buffer_undo_break(e->buf);
+            return;
+        case 'c': copy(e, false); return;
+        case 'x': copy(e, true); return;
+        case 'v': paste(e, e->clip.data, e->clip.len); return;
+        case 'h': /* many terminals send Ctrl+Backspace as Ctrl+H */
+            before_edit(e);
+            if (!delete_selection(e)) erase(e, word_target(e, false), e->cur);
+            return;
+        default: break;
+        }
+    }
+
+    if (is_movement(key)) {
+        size_t a, b;
+        bool had = sel_range(e, &a, &b);
+        if (shift) { /* Shift + movement extends the selection */
+            if (!e->has_sel) {
+                e->anchor = e->cur;
+                e->has_sel = true;
+            }
+        } else {
+            e->has_sel = false;
+            if (had && !ctrl && !alt && (key == KEY_LEFT || key == KEY_RIGHT)) {
+                move_to(e, key == KEY_LEFT ? a : b); /* collapse to the edge */
+                buffer_undo_break(e->buf);
+                return;
+            }
+        }
+        move_key(e, key, ctrl, alt);
         buffer_undo_break(e->buf); /* typing after a jump is a new undo step */
         return;
     }
@@ -446,6 +625,7 @@ static void handle_key(Editor *e, uint32_t key, unsigned mods) {
     switch (key) {
     case KEY_BACKSPACE:
         before_edit(e);
+        if (delete_selection(e)) break;
         if (ctrl || alt)
             erase(e, word_target(e, false), e->cur);
         else
@@ -453,30 +633,58 @@ static void handle_key(Editor *e, uint32_t key, unsigned mods) {
         break;
     case KEY_DELETE:
         before_edit(e);
+        if (delete_selection(e)) break;
         if (ctrl || alt)
             erase(e, e->cur, word_target(e, true));
         else
             delete_forward(e);
         break;
-    case KEY_ENTER:
+    case KEY_ENTER: {
         before_edit(e);
+        bool r = begin_replace(e);
         newline(e);
+        end_replace(e, r);
         break;
-    case KEY_TAB:
+    }
+    case KEY_TAB: {
         before_edit(e);
-        if (shift)
-            outdent(e);
-        else
+        size_t first, last;
+        selected_lines(e, &first, &last);
+        size_t a, b;
+        bool sel = sel_range(e, &a, &b);
+        if (shift) {
+            if (sel)
+                shift_lines(e, true);
+            else
+                outdent(e);
+        } else if (sel && first != last) {
+            shift_lines(e, false);
+        } else {
+            bool r = begin_replace(e);
             indent(e);
+            end_replace(e, r);
+        }
         break;
+    }
     default:
         if (key >= 0x20 && key < KEY_SPECIAL && key != 0x7F &&
             !(mods & (MOD_CTRL | MOD_ALT | MOD_SUPER))) {
             before_edit(e);
+            bool r = begin_replace(e);
             type_char(e, key);
+            end_replace(e, r);
         }
         break;
     }
+}
+
+/* Buffer position under a screen cell of the text area. */
+static size_t pos_at(Editor *e, int x, int y) {
+    size_t line = e->top + (size_t)(y < 0 ? 0 : y), count = buffer_line_count(e->buf);
+    if (line >= count) line = count - 1;
+    int col = x - gutter_width(e) + e->left;
+    size_t start = load_line(e, line);
+    return start + layout_byte_at(e->line.data, e->line.len, col < 0 ? 0 : col, TAB_WIDTH);
 }
 
 static void handle_mouse(Editor *e, const InputEvent *ev, bool *follow) {
@@ -485,15 +693,46 @@ static void handle_mouse(Editor *e, const InputEvent *ev, bool *follow) {
         *follow = false; /* scrolling the view does not move the cursor */
         return;
     }
-    if (ev->mouse.button != MOUSE_LEFT || ev->mouse.y >= text_rows(e)) return;
-    if (ev->mouse.action != MOUSE_PRESS && ev->mouse.action != MOUSE_DRAG) return;
+    if (ev->mouse.button != MOUSE_LEFT) return;
 
-    size_t line = e->top + (size_t)ev->mouse.y, count = buffer_line_count(e->buf);
-    if (line >= count) line = count - 1;
-    int col = ev->mouse.x - gutter_width(e) + e->left;
-    size_t start = load_line(e, line);
-    move_to(e, start + layout_byte_at(e->line.data, e->line.len, col < 0 ? 0 : col, TAB_WIDTH));
+    if (ev->mouse.action == MOUSE_DRAG) { /* extend the selection; below the text scrolls */
+        int y = ev->mouse.y < text_rows(e) ? ev->mouse.y : text_rows(e);
+        move_to(e, pos_at(e, ev->mouse.x, y));
+        e->has_sel = true;
+        return;
+    }
+    if (ev->mouse.action != MOUSE_PRESS || ev->mouse.y >= text_rows(e)) return;
+
+    size_t pos = pos_at(e, ev->mouse.x, ev->mouse.y);
+    long long now = now_ms();
+    bool again = pos == e->last_click_pos && now - e->last_click_ms < MULTI_CLICK_MS;
+    e->clicks = again ? e->clicks % 3 + 1 : 1;
+    e->last_click_ms = now;
+    e->last_click_pos = pos;
     buffer_undo_break(e->buf);
+
+    if (ev->mods & MOD_SHIFT) { /* Shift+click extends the selection */
+        if (!e->has_sel) {
+            e->anchor = e->cur;
+            e->has_sel = true;
+        }
+        move_to(e, pos);
+        return;
+    }
+    size_t line = buffer_line_of(e->buf, pos), start = load_line(e, line);
+    if (e->clicks == 2) { /* double click: the word */
+        size_t a, b;
+        layout_word_bounds(e->line.data, e->line.len, pos - start, &a, &b);
+        select_range(e, start + a, start + b);
+    } else if (e->clicks == 3) { /* triple click: the line */
+        size_t next = line + 1 < buffer_line_count(e->buf) ? buffer_line_start(e->buf, line + 1)
+                                                           : buffer_length(e->buf);
+        select_range(e, start, next);
+    } else {
+        move_to(e, pos);
+        e->anchor = e->cur; /* a drag from here selects */
+        e->has_sel = false;
+    }
 }
 
 void editor_handle(Editor *e, const InputEvent *ev) {
@@ -522,20 +761,41 @@ void editor_handle(Editor *e, const InputEvent *ev) {
 /* Drawing                                                                   */
 /* ------------------------------------------------------------------------ */
 
-/* Draw a line's visible part: columns [left, left + width) at screen column x0. */
-static void draw_line(Editor *e, Screen *s, int row, int x0, int width, size_t line) {
-    load_line(e, line);
-    size_t pos = 0;
+/* Draw a line's visible part, columns [left, left + width), at screen column
+ * x0; bytes in [sel_from, sel_to) are highlighted. */
+static void draw_line(Editor *e, Screen *s, int row, int x0, int width, size_t line,
+                      size_t sel_from, size_t sel_to) {
+    size_t start = load_line(e, line), pos = 0;
     int col = 0;
     Glyph g;
     int right = e->left + width;
     while (layout_next(e->line.data, e->line.len, &pos, &col, TAB_WIDTH, &g)) {
         if (g.col + g.width <= e->left) continue;
         if (g.col >= right) break;
+        bool selected = start + g.start >= sel_from && start + g.start < sel_to;
         bool cut = g.col < e->left || g.col + g.width > right; /* a wide glyph cut by an edge */
-        if (g.tab || cut) continue; /* blank cells: the screen is already cleared */
-        screen_put(s, row, x0 + g.col - e->left, e->line.data + g.start, g.len, STYLE_TEXT);
+        if (g.tab || cut) { /* blank cells; only a selection makes them visible */
+            if (selected) {
+                int from = g.col > e->left ? g.col : e->left;
+                int to = g.col + g.width < right ? g.col + g.width : right;
+                screen_fill(s, row, x0 + from - e->left, to - from, STYLE_SELECTION);
+            }
+            continue;
+        }
+        screen_put(s, row, x0 + g.col - e->left, e->line.data + g.start, g.len,
+                   selected ? STYLE_SELECTION : STYLE_TEXT);
     }
+    /* A selected line break shows as one highlighted cell after the text. */
+    size_t brk = start + e->line.len;
+    if (line + 1 < buffer_line_count(e->buf) && brk >= sel_from && brk < sel_to && col >= e->left &&
+        col < right)
+        screen_fill(s, row, x0 + col - e->left, 1, STYLE_SELECTION);
+}
+
+static int count_chunk_chars(const char *data, size_t len, void *ud) {
+    size_t *n = ud;
+    for (size_t i = 0; i < len; i++) *n += ((unsigned char)data[i] & 0xC0) != 0x80;
+    return 0;
 }
 
 static void draw_status(Editor *e, Screen *s) {
@@ -554,8 +814,13 @@ static void draw_status(Editor *e, Screen *s) {
 
     /* Right part: cursor position, then the key hint if there is room for it.
      * It wins over the left part, which is cut with an ellipsis. */
-    char pos[64];
-    int n = snprintf(pos, sizeof pos, "  Ln %zu, Col %d ", cur_line(e) + 1, col_at(e, e->cur) + 1);
+    char pos[96];
+    size_t a, b, chars = 0;
+    if (sel_range(e, &a, &b)) buffer_for_each_chunk(e->buf, a, b - a, count_chunk_chars, &chars);
+    int n = chars ? snprintf(pos, sizeof pos, "  Ln %zu, Col %d (%zu selected) ", cur_line(e) + 1,
+                             col_at(e, e->cur) + 1, chars)
+                  : snprintf(pos, sizeof pos, "  Ln %zu, Col %d ", cur_line(e) + 1,
+                             col_at(e, e->cur) + 1);
     if (n <= 0) return;
     const char *hint = " Ctrl+S save  Ctrl+Q quit ";
     int hint_len = (int)strlen(hint);
@@ -572,6 +837,8 @@ void editor_draw(Editor *e, Screen *s) {
     screen_clear(s);
     size_t lines = buffer_line_count(e->buf), current = cur_line(e);
     int number_width = digits(lines), x0 = gutter_width(e), width = text_cols(e);
+    size_t sel_from = 0, sel_to = 0;
+    sel_range(e, &sel_from, &sel_to);
 
     for (int r = 0; r < screen_rows(s) - 1; r++) {
         size_t line = e->top + (size_t)r;
@@ -585,7 +852,7 @@ void editor_draw(Editor *e, Screen *s) {
         if (n > 0)
             screen_put(s, r, 1, num, (size_t)n,
                        line == current ? STYLE_GUTTER_CURRENT : STYLE_GUTTER);
-        draw_line(e, s, r, x0, width, line);
+        draw_line(e, s, r, x0, width, line, sel_from, sel_to);
     }
     draw_status(e, s);
 
@@ -656,6 +923,7 @@ void editor_free(Editor *e) {
     if (!e) return;
     buffer_free(e->buf);
     str_free(&e->line);
+    str_free(&e->clip);
     free(e->path);
     free(e);
 }
@@ -681,6 +949,18 @@ size_t editor_cursor(const Editor *e) {
 
 const char *editor_message(const Editor *e) {
     return e->message;
+}
+
+bool editor_selection(const Editor *e, size_t *from, size_t *to) {
+    return sel_range(e, from, to);
+}
+
+bool editor_take_copy(Editor *e, const char **text, size_t *len) {
+    if (!e->clip_fresh) return false;
+    e->clip_fresh = false;
+    *text = e->clip.data;
+    *len = e->clip.len;
+    return true;
 }
 
 /* For end-to-end tests: TED_SCREEN_DUMP=<file> saves the last frame as text. */
@@ -733,7 +1013,19 @@ int editor_run(const char *path) {
             editor_resize(e, rows, cols);
         }
         if (ev.type == EV_FOCUS && ev.focused) screen_invalidate(s); /* someone drew over us */
+
+        /* Ctrl+V pastes the system clipboard when a local tool can read it. */
+        Str sys = {};
+        if (ev.type == EV_KEY && ev.key == 'v' && ev.mods == MOD_CTRL && clipboard_paste(&sys) &&
+            sys.len > 0)
+            ev = (InputEvent){.type = EV_PASTE, .text = sys.data, .text_len = sys.len};
         editor_handle(e, &ev);
+        str_free(&sys);
+
+        /* Copied text goes to the system clipboard; OSC 52 leaves with the next frame. */
+        const char *copied;
+        size_t copied_len;
+        if (editor_take_copy(e, &copied, &copied_len)) clipboard_copy(copied, copied_len, &out);
     }
 
     input_free();

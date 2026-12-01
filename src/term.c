@@ -63,6 +63,11 @@ static void install_signals(void) {
     sa.sa_flags = SA_RESTART;
     sigaction(SIGWINCH, &sa, nullptr);
 
+    /* A clipboard tool that exits early must not kill the editor with SIGPIPE. */
+    sa.sa_handler = SIG_IGN;
+    sa.sa_flags = 0;
+    sigaction(SIGPIPE, &sa, nullptr);
+
     /* TODO: on SIGHUP (lost SSH connection) write a recovery file first. */
     static const int fatal_signals[] = {SIGTERM, SIGHUP, SIGINT, SIGQUIT, SIGSEGV,
                                         SIGBUS,  SIGFPE, SIGILL, SIGABRT};

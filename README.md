@@ -12,9 +12,8 @@ No modes, nothing to memorise.
 It is for people who want the speed and reach of a terminal editor — over SSH,
 inside containers, in tmux — without first learning vim.
 
-> **Status: 0.0.1, early but usable.** `ted FILE` edits and saves files.
-> Selection and the clipboard (`Shift+arrows`, `Ctrl+C`/`Ctrl+V`) are next,
-> then syntax highlighting.
+> **Status: 0.0.1, early but usable.** `ted FILE` edits and saves files, with
+> selection and the system clipboard. Syntax highlighting is next.
 > The vision and roadmap are in [PLAN.md](PLAN.md) (Russian).
 
 ## Goals
@@ -67,12 +66,22 @@ build/ted path/to/file   # a missing file is created on the first save
 | `Ctrl+←`/`Ctrl+→`, `Ctrl+Home`/`Ctrl+End` | move by word / to the start or end of the file |
 | `Backspace`/`Delete`, `Ctrl+Backspace`/`Ctrl+Delete` | delete a character / a word |
 | `Enter`, `Tab`, `Shift+Tab` | new line keeping the indentation, indent, outdent |
+| `Shift`+any movement, `Ctrl+A`, `Esc` | select, select all, clear the selection |
+| `Ctrl+C`, `Ctrl+X`, `Ctrl+V` | copy, cut, paste; without a selection — the whole line |
+| `Tab`, `Shift+Tab` on a selection | indent / outdent the selected lines |
 | `Ctrl+S` | save |
 | `Ctrl+Z`, `Ctrl+Y` or `Ctrl+Shift+Z` | undo, redo |
 | `Ctrl+Q` | quit (asks first if there are unsaved changes) |
-| mouse | click to place the cursor, wheel to scroll; paste from the terminal works |
+| mouse | click, drag to select, `Shift`+click to extend, double click selects a word, triple click a line, wheel scrolls |
 
-Tabs vs. spaces and LF vs. CRLF line endings are detected from the file.
+Typing or pasting replaces the selection. Tabs vs. spaces and LF vs. CRLF line
+endings are detected from the file.
+
+Copying reaches the system clipboard even over SSH: ted sends the text to the
+terminal with OSC 52 (supported by kitty, WezTerm, iTerm2, Alacritty, foot,
+Windows Terminal, tmux with `set-clipboard on`, ...) and also to `wl-copy`,
+`xclip`, `xsel` or `pbcopy` when available. `Ctrl+V` reads the system clipboard
+through those tools; the terminal's own paste (`Ctrl+Shift+V`) always works.
 
 ## Key tester
 
@@ -95,6 +104,7 @@ shortcut "doesn't work" in a particular terminal or inside tmux.
 | `src/render.c` | Screen renderer: the UI draws each frame into a cell grid; only the cells that changed since the last frame are sent to the terminal, inside a synchronized update (no flicker). Handles wide CJK/emoji characters and combining marks. |
 | `src/layout.c` | Lays a line out on screen columns: tabs, wide characters, grapheme clusters (the cursor never lands inside "é" or an emoji sequence), word boundaries. |
 | `src/editor.c` | The editor: cursor movement, editing commands, saving, the status bar. Pure logic driven by input events, so it is unit-tested without a terminal; `editor_run` connects it to the real one. |
+| `src/clipboard.c` | System clipboard: OSC 52 and local tools (run with a timeout, never touching the terminal). |
 | `src/utf8.c` | UTF-8 encoding/decoding and terminal character widths. |
 | `src/util.c` | `xmalloc`, `fatal`, bounded `bprintf`. |
 | `src/main.c` | Entry point, `--keys`. |

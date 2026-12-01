@@ -36,4 +36,9 @@ size_t layout_prev_boundary(const char *s, size_t n, size_t pos);
 size_t layout_word_right(const char *s, size_t n, size_t pos);
 size_t layout_word_left(const char *s, size_t n, size_t pos);
 
+/* The run of same-class characters (word, punctuation or blanks) at pos, as
+ * [*from, *to): what a double click selects. At the end of the line, the run
+ * just before pos. */
+void layout_word_bounds(const char *s, size_t n, size_t pos, size_t *from, size_t *to);
+
 #endif
