@@ -1,0 +1,55 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: ${{ matrix.os }} / ${{ matrix.cc }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, cc: gcc }
+          - { os: ubuntu-latest, cc: clang }
+          - { os: macos-latest,  cc: clang }
+    env:
+      CC: ${{ matrix.cc }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Compiler version
+        run: $CC --version
+
+      - name: Build (warnings are errors)
+        run: make EXTRA_CFLAGS=-Werror
+
+      - name: Unit tests
+        run: make test EXTRA_CFLAGS=-Werror
+
+      - name: Unit tests under ASan + UBSan
+        env:
+          UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
+        run: make debug-test EXTRA_CFLAGS=-Werror
+
+      - name: End-to-end test in a pseudo-terminal
+        if: runner.os == 'Linux'
+        run: make smoke
+
+  format:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install clang-format (pinned to match local development)
+        run: pip install clang-format==22.1.8
+      - name: Check formatting
+        run: make format-check
