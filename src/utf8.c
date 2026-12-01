@@ -11,11 +11,17 @@ size_t utf8_decode(const unsigned char *s, size_t n, uint32_t *out) {
         *out = c;
         return 1;
     } else if (c >= 0xC2 && c <= 0xDF) {
-        need = 1, cp = c & 0x1Fu, min = 0x80;
+        need = 1;
+        cp = c & 0x1Fu;
+        min = 0x80;
     } else if (c >= 0xE0 && c <= 0xEF) {
-        need = 2, cp = c & 0x0Fu, min = 0x800;
+        need = 2;
+        cp = c & 0x0Fu;
+        min = 0x800;
     } else if (c >= 0xF0 && c <= 0xF4) {
-        need = 3, cp = c & 0x07u, min = 0x10000;
+        need = 3;
+        cp = c & 0x07u;
+        min = 0x10000;
     } else {
         *out = UTF8_REPLACEMENT;
         return 1;

@@ -115,7 +115,7 @@ static int count_chunk(const char *data, size_t len, void *ud) {
 static void test_read_and_chunks(void) {
     Buffer *b = buffer_from_mem("0123456789", 10);
     INS(b, 5, "abc"); /* 01234abc56789 */
-    char out[16] = {0};
+    char out[16] = {};
     CHECK(buffer_read(b, 3, out, 5) == 5 && memcmp(out, "34abc", 5) == 0);
     CHECK(buffer_read(b, 11, out, 100) == 2 && memcmp(out, "89", 2) == 0);
     CHECK(buffer_read(b, 100, out, 5) == 0);
@@ -156,6 +156,7 @@ static void test_random_against_reference(void) {
     static const char alphabet[] = "abcd\n\n \xd1\x8f"; /* includes UTF-8 bytes */
     size_t cap = 1 << 16, len = 0, lines = 1;
     char *ref = malloc(cap);
+    if (!ref) abort();
     Buffer *b = buffer_new();
     int bad = 0;
 
@@ -226,7 +227,7 @@ static int count_dir_entries(void) {
     DIR *d = opendir(tmpdir);
     int n = 0;
     struct dirent *e;
-    while (d && (e = readdir(d)) != NULL)
+    while (d && (e = readdir(d)) != nullptr)
         if (strcmp(e->d_name, ".") != 0 && strcmp(e->d_name, "..") != 0) n++;
     if (d) closedir(d);
     return n;
@@ -251,8 +252,8 @@ static void test_files(void) {
     umask(022);
 
     errno = 0;
-    CHECK(buffer_load_file(tpath("missing.txt")) == NULL && errno == ENOENT);
-    CHECK(buffer_load_file(tmpdir) == NULL && errno == EISDIR);
+    CHECK(buffer_load_file(tpath("missing.txt")) == nullptr && errno == ENOENT);
+    CHECK(buffer_load_file(tmpdir) == nullptr && errno == EISDIR);
 
     /* New file: content round-trips, default permissions, no temp files left */
     Buffer *b = buffer_from_mem("one\ntwo\n", 8);

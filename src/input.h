@@ -57,7 +57,7 @@ typedef enum {
     EV_MOUSE,
     EV_PASTE,  /* bracketed paste: text/text_len */
     EV_RESIZE, /* terminal resized: query term_get_size() */
-    EV_FOCUS,  /* focused = 1 (gained) or 0 (lost) */
+    EV_FOCUS,  /* focused = true (gained) or false (lost) */
     EV_UNKNOWN /* a well-formed but unsupported escape sequence (see raw) */
 } EventType;
 
@@ -85,7 +85,7 @@ typedef struct {
         MouseButton button;
         MouseAction action;
     } mouse;
-    int focused;                      /* EV_FOCUS */
+    bool focused;                     /* EV_FOCUS */
     const char *text;                 /* EV_PASTE: NUL-terminated, newlines normalised to \n; */
     size_t text_len;                  /*           valid until the next parser/input call   */
     unsigned char raw[INPUT_RAW_MAX]; /* bytes the event was decoded from (debugging) */
@@ -99,10 +99,10 @@ typedef struct {
 typedef struct {
     unsigned char buf[INPUT_BUF_SIZE];
     size_t len;
-    int in_paste;
+    bool in_paste;
     char *paste;
     size_t paste_len, paste_cap;
-    int paste_last_cr;
+    bool paste_last_cr;
 } InputParser;
 
 void parser_init(InputParser *p);
@@ -113,14 +113,14 @@ size_t parser_feed(InputParser *p, const void *data, size_t n);
 size_t parser_space(const InputParser *p);
 
 /* True if there are buffered bytes that may be an incomplete sequence. */
-int parser_pending(const InputParser *p);
+bool parser_pending(const InputParser *p);
 
 /*
- * Decode the next event. Returns 1 and fills *ev, or 0 if more bytes are needed.
- * force = 1 means "no more bytes are coming soon": a lone ESC becomes the Esc
+ * Decode the next event. Returns true and fills *ev, or false if more bytes are needed.
+ * force = true means "no more bytes are coming soon": a lone ESC becomes the Esc
  * key, ESC [ becomes Alt+[, a truncated UTF-8 sequence becomes U+FFFD.
  */
-int parser_next(InputParser *p, InputEvent *ev, int force);
+[[nodiscard]] bool parser_next(InputParser *p, InputEvent *ev, bool force);
 
 /* ---- Reading from the terminal (stdin + resize notifications). ---- */
 
@@ -131,7 +131,7 @@ void input_free(void);
  * Wait up to timeout_ms (-1 = forever) for an event.
  * Returns 1 = event, 0 = timeout, -1 = EOF or error.
  */
-int input_read(InputEvent *ev, int timeout_ms);
+[[nodiscard]] int input_read(InputEvent *ev, int timeout_ms);
 
 /* Human-readable description, e.g. "Ctrl+Shift+Left". Returns its length. */
 size_t input_describe(const InputEvent *ev, char *out, size_t size);

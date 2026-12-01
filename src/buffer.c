@@ -1,4 +1,4 @@
-#include "buffer.h"
+#include "buffer_internal.h"
 #include "util.h"
 
 #include <errno.h>
@@ -14,18 +14,9 @@
 /* Sources: append-only byte arrays with an index of their '\n' offsets.    */
 /* ------------------------------------------------------------------------ */
 
-enum { SRC_ORIG, SRC_ADD };
-
-typedef struct {
-    char *data;
-    size_t len, cap;
-    size_t *nl; /* sorted offsets of '\n' in data */
-    size_t nl_len, nl_cap;
-} Source;
-
 static void source_index_newlines(Source *s, size_t from) {
     const char *p = s->data + from, *end = s->data + s->len;
-    while (p < end && (p = memchr(p, '\n', (size_t)(end - p))) != NULL) {
+    while (p < end && (p = memchr(p, '\n', (size_t)(end - p))) != nullptr) {
         if (s->nl_len == s->nl_cap) {
             s->nl_cap = s->nl_cap ? s->nl_cap * 2 : 64;
             s->nl = xrealloc(s->nl, s->nl_cap * sizeof *s->nl);
@@ -71,20 +62,6 @@ static size_t source_count_lf(const Source *s, size_t start, size_t len) {
 /* Treap of pieces                                                           */
 /* ------------------------------------------------------------------------ */
 
-typedef struct Node {
-    struct Node *l, *r;
-    uint32_t prio;
-    unsigned src;                      /* SRC_ORIG or SRC_ADD */
-    size_t start, len, lf;             /* the piece: source range and its newline count */
-    size_t sub_len, sub_lf, sub_nodes; /* aggregates over the subtree */
-} Node;
-
-struct Buffer {
-    Source src[2];
-    Node *root;
-    uint64_t rng;
-};
-
 static size_t sub_len(const Node *n) {
     return n ? n->sub_len : 0;
 }
@@ -111,7 +88,7 @@ static uint32_t next_prio(Buffer *b) {
 
 static Node *node_new(Buffer *b, unsigned src, size_t start, size_t len) {
     Node *n = xmalloc(sizeof *n);
-    n->l = n->r = NULL;
+    n->l = n->r = nullptr;
     n->prio = next_prio(b);
     n->src = src;
     n->start = start;
@@ -121,41 +98,41 @@ static Node *node_new(Buffer *b, unsigned src, size_t start, size_t len) {
     return n;
 }
 
-static void tree_free(Node *n) {
+void bt_free(Node *n) {
     while (n) { /* iterate on the right child to bound recursion */
-        tree_free(n->l);
+        bt_free(n->l);
         Node *r = n->r;
         free(n);
         n = r;
     }
 }
 
-static Node *merge(Node *a, Node *c) {
+Node *bt_merge(Node *a, Node *c) {
     if (!a) return c;
     if (!c) return a;
     if (a->prio > c->prio) {
-        a->r = merge(a->r, c);
+        a->r = bt_merge(a->r, c);
         update(a);
         return a;
     }
-    c->l = merge(a, c->l);
+    c->l = bt_merge(a, c->l);
     update(c);
     return c;
 }
 
 /* Split t into *a = first k bytes and *c = the rest, cutting a piece if needed. */
-static void split(Buffer *b, Node *t, size_t k, Node **a, Node **c) {
+void bt_split(Buffer *b, Node *t, size_t k, Node **a, Node **c) {
     if (!t) {
-        *a = *c = NULL;
+        *a = *c = nullptr;
         return;
     }
     size_t ll = sub_len(t->l);
     if (k <= ll) {
-        split(b, t->l, k, a, &t->l);
+        bt_split(b, t->l, k, a, &t->l);
         update(t);
         *c = t;
     } else if (k >= ll + t->len) {
-        split(b, t->r, k - ll - t->len, &t->r, c);
+        bt_split(b, t->r, k - ll - t->len, &t->r, c);
         update(t);
         *a = t;
     } else {
@@ -164,10 +141,10 @@ static void split(Buffer *b, Node *t, size_t k, Node **a, Node **c) {
         Node *right = t->r;
         t->len = off;
         t->lf = source_count_lf(&b->src[t->src], t->start, off);
-        t->r = NULL;
+        t->r = nullptr;
         update(t);
         *a = t;
-        *c = merge(tail, right);
+        *c = bt_merge(tail, right);
     }
 }
 
@@ -197,6 +174,7 @@ Buffer *buffer_new(void) {
     Buffer *b = xmalloc(sizeof *b);
     memset(b, 0, sizeof *b);
     b->rng = 0x9E3779B97F4A7C15ULL;
+    undo_init(b);
     return b;
 }
 
@@ -219,7 +197,8 @@ Buffer *buffer_from_mem(const char *data, size_t len) {
 
 void buffer_free(Buffer *b) {
     if (!b) return;
-    tree_free(b->root);
+    undo_free(b);
+    bt_free(b->root);
     for (int i = 0; i < 2; i++) {
         free(b->src[i].data);
         free(b->src[i].nl);
@@ -244,15 +223,24 @@ void buffer_insert(Buffer *b, size_t pos, const char *text, size_t len) {
     size_t total = buffer_length(b);
     if (pos > total) pos = total;
 
+    int prev = -1;
+    if (pos > 0) {
+        char c;
+        buffer_read(b, pos - 1, &c, 1);
+        prev = (unsigned char)c;
+    }
+
     Source *add = &b->src[SRC_ADD];
     size_t nl_before = add->nl_len;
     size_t start = source_append(add, text, len);
     size_t nlf = add->nl_len - nl_before;
 
     Node *left, *right;
-    split(b, b->root, pos, &left, &right);
-    if (!extend_last(left, start, len, nlf)) left = merge(left, node_new(b, SRC_ADD, start, len));
-    b->root = merge(left, right);
+    bt_split(b, b->root, pos, &left, &right);
+    if (!extend_last(left, start, len, nlf))
+        left = bt_merge(left, node_new(b, SRC_ADD, start, len));
+    b->root = bt_merge(left, right);
+    undo_record_insert(b, pos, len, (unsigned char)text[0], prev);
 }
 
 void buffer_delete(Buffer *b, size_t pos, size_t len) {
@@ -261,10 +249,10 @@ void buffer_delete(Buffer *b, size_t pos, size_t len) {
     if (len > total - pos) len = total - pos;
 
     Node *left, *mid, *right;
-    split(b, b->root, pos, &left, &mid);
-    split(b, mid, len, &mid, &right);
-    tree_free(mid); /* TODO(undo): hand these pieces to the undo log instead */
-    b->root = merge(left, right);
+    bt_split(b, b->root, pos, &left, &mid);
+    bt_split(b, mid, len, &mid, &right);
+    b->root = bt_merge(left, right);
+    undo_record_delete(b, pos, mid); /* the history keeps the removed pieces */
 }
 
 static int walk(const Buffer *b, const Node *t, size_t base, size_t from, size_t to,
@@ -383,7 +371,7 @@ size_t buffer_line_of(const Buffer *b, size_t pos) {
 
 Buffer *buffer_load_file(const char *path) {
     int fd = open(path, O_RDONLY | O_CLOEXEC);
-    if (fd < 0) return NULL;
+    if (fd < 0) return nullptr;
 
     struct stat st;
     if (fstat(fd, &st) < 0) goto fail;
@@ -418,7 +406,7 @@ fail: {
     int e = errno;
     close(fd);
     errno = e;
-    return NULL;
+    return nullptr;
 }
 }
 
@@ -447,14 +435,14 @@ static void fsync_dir(const char *dir) {
     close(fd);
 }
 
-int buffer_save_file(const Buffer *b, const char *path) {
-    char *target = NULL, *tmp = NULL, *dir = NULL;
+int buffer_save_file(Buffer *b, const char *path) {
+    char *target = nullptr, *tmp = nullptr, *dir = nullptr;
     int fd = -1, e;
     struct stat st;
 
     /* Write through symlinks instead of replacing the link with a file. */
     if (lstat(path, &st) == 0 && S_ISLNK(st.st_mode)) {
-        target = realpath(path, NULL);
+        target = realpath(path, nullptr);
         if (!target) return -1;
     } else {
         target = xmalloc(strlen(path) + 1);
@@ -476,7 +464,7 @@ int buffer_save_file(const Buffer *b, const char *path) {
     /* Temporary file next to the target: same filesystem, so rename is atomic. */
     size_t tmp_size = strlen(dir) + strlen(base) + 16;
     tmp = xmalloc(tmp_size);
-    bprintf(tmp, tmp_size, 0, "%s/.%s.ted-XXXXXX", dir, base);
+    (void)bprintf(tmp, tmp_size, 0, "%s/.%s.ted-XXXXXX", dir, base); /* sized exactly */
     fd = mkstemp(tmp);
     if (fd < 0) goto fail_keep_tmp;
 
@@ -502,6 +490,7 @@ int buffer_save_file(const Buffer *b, const char *path) {
     fd = -1;
     if (rename(tmp, target) < 0) goto fail;
     fsync_dir(dir);
+    buffer_mark_saved(b);
 
     free(tmp);
     free(dir);

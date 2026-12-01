@@ -61,7 +61,7 @@ static void install_signals(void) {
     sigemptyset(&sa.sa_mask);
     sa.sa_handler = on_winch;
     sa.sa_flags = SA_RESTART;
-    sigaction(SIGWINCH, &sa, NULL);
+    sigaction(SIGWINCH, &sa, nullptr);
 
     /* TODO: on SIGHUP (lost SSH connection) write a recovery file first. */
     static const int fatal_signals[] = {SIGTERM, SIGHUP, SIGINT, SIGQUIT, SIGSEGV,
@@ -71,7 +71,7 @@ static void install_signals(void) {
     sa.sa_handler = on_fatal;
     sa.sa_flags = (int)SA_RESETHAND;
     for (size_t i = 0; i < sizeof fatal_signals / sizeof fatal_signals[0]; i++)
-        sigaction(fatal_signals[i], &sa, NULL);
+        sigaction(fatal_signals[i], &sa, nullptr);
 }
 
 int term_init(void) {

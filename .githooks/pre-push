@@ -1,0 +1,43 @@
+#!/bin/sh
+# pre-push: run the CI checks locally before anything leaves the machine.
+#
+# It checks the commits being pushed, not the working tree: each one is
+# exported into a temporary directory and built there, so uncommitted edits
+# can neither hide a problem nor cause a false failure.
+#
+# Install once per clone:   make hooks
+# Skip in an emergency:     git push --no-verify
+set -eu
+
+zero=0000000000000000000000000000000000000000
+shas=""
+while read -r local_ref local_sha remote_ref remote_sha; do
+    : "$local_ref" "$remote_ref" "$remote_sha"
+    [ "$local_sha" = "$zero" ] && continue # deleting a remote branch
+    case " $shas " in
+    *" $local_sha "*) ;;
+    *) shas="$shas $local_sha" ;;
+    esac
+done
+[ -n "$shas" ] || exit 0
+
+root=$(git rev-parse --show-toplevel)
+tmp=""
+cleanup() { [ -z "$tmp" ] || rm -rf "$tmp"; }
+trap cleanup EXIT INT TERM
+
+for sha in $shas; do
+    echo "pre-push: checking $(git log -1 --format='%h %s' "$sha")"
+    tmp=$(mktemp -d "${TMPDIR:-/tmp}/ted-pre-push.XXXXXX")
+    git -C "$root" archive "$sha" | tar -x -C "$tmp"
+    if [ ! -f "$tmp/scripts/check.sh" ]; then
+        echo "  no scripts/check.sh in this commit, skipping"
+    elif ! sh "$tmp/scripts/check.sh"; then
+        echo
+        echo "pre-push: checks failed, nothing was pushed."
+        echo "          Fix the problem, or bypass with: git push --no-verify"
+        exit 1
+    fi
+    rm -rf "$tmp"
+    tmp=""
+done

@@ -30,20 +30,31 @@ jobs:
       - name: Compiler version
         run: $CC --version
 
-      - name: Build (warnings are errors)
-        run: make EXTRA_CFLAGS=-Werror
+      # C23 and the full warning set with -Werror are built into the Makefile.
+      - name: Build
+        run: make
 
       - name: Unit tests
-        run: make test EXTRA_CFLAGS=-Werror
+        run: make test
 
       - name: Unit tests under ASan + UBSan
         env:
-          UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
-        run: make debug-test EXTRA_CFLAGS=-Werror
+          UBSAN_OPTIONS: print_stacktrace=1
+        run: make debug-test
 
       - name: End-to-end test in a pseudo-terminal
         if: runner.os == 'Linux'
         run: make smoke
+
+  analyze:
+    name: static analysis (gcc -fanalyzer)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install gcc 14
+        run: sudo apt-get update && sudo apt-get install -y gcc-14
+      - name: Analyze
+        run: make analyze CC=gcc-14
 
   format:
     runs-on: ubuntu-latest

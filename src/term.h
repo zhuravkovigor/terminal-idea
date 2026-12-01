@@ -18,7 +18,7 @@ enum {
  * restore it on exit, crash (SIGSEGV, SIGABRT, ...) or hang-up.
  * Returns -1 (errno set) if stdin/stdout is not a terminal.
  */
-int term_init(void);
+[[nodiscard]] int term_init(void);
 
 /* Enable features (TERM_* flags). Call once after term_init(). */
 void term_setup(unsigned features);

@@ -24,20 +24,20 @@
  */
 typedef struct Buffer Buffer;
 
-Buffer *buffer_new(void);
-Buffer *buffer_from_mem(const char *data, size_t len); /* copies data */
+[[nodiscard]] Buffer *buffer_new(void);
+[[nodiscard]] Buffer *buffer_from_mem(const char *data, size_t len); /* copies data */
 void buffer_free(Buffer *b);
 
-/* Load a file. Returns NULL with errno set on failure (ENOENT: no such file). */
-Buffer *buffer_load_file(const char *path);
+/* Load a file. Returns nullptr with errno set on failure (ENOENT: no such file). */
+[[nodiscard]] Buffer *buffer_load_file(const char *path);
 
 /*
  * Save atomically: write to a temporary file in the same directory, fsync,
  * then rename over the target. A crash or full disk never leaves a half-written
  * file. Keeps the permissions of an existing file and follows symlinks.
- * Returns 0, or -1 with errno set.
+ * Returns 0, or -1 with errno set. On success the buffer is marked unmodified.
  */
-int buffer_save_file(const Buffer *b, const char *path);
+[[nodiscard]] int buffer_save_file(Buffer *b, const char *path);
 
 size_t buffer_length(const Buffer *b);
 size_t buffer_line_count(const Buffer *b); /* number of '\n' + 1 */
@@ -50,7 +50,7 @@ void buffer_delete(Buffer *b, size_t pos, size_t len);
 size_t buffer_read(const Buffer *b, size_t pos, char *out, size_t len);
 
 /* Like buffer_read, into a new NUL-terminated string. Free with free(). */
-char *buffer_text(const Buffer *b, size_t pos, size_t len);
+[[nodiscard]] char *buffer_text(const Buffer *b, size_t pos, size_t len);
 
 /*
  * Visit [pos, pos+len) as contiguous chunks without copying.
@@ -67,5 +67,34 @@ size_t buffer_line_of(const Buffer *b, size_t pos);     /* line containing pos *
 
 /* Number of pieces (for tests and debugging). */
 size_t buffer_piece_count(const Buffer *b);
+
+/*
+ * Undo / redo.
+ *
+ * Every insert and delete is recorded. Edits are grouped into undo steps:
+ *   - typing merges into one step until a word boundary (a space after a
+ *     word) or a new line, so undo removes roughly a word at a time;
+ *   - Backspace / Delete runs merge into one step;
+ *   - everything between buffer_undo_begin() and buffer_undo_end() is one
+ *     step (multi-cursor edits, replace all, auto-indent, ...);
+ *   - buffer_undo_break() ends the current step (the editor calls it on
+ *     cursor jumps and after a pause in typing).
+ * A new edit after undo discards the redo history.
+ *
+ * Undo and redo return true and set *cursor to where the cursor should go
+ * (end of the restored text), or return false if there is nothing to do.
+ */
+bool buffer_undo(Buffer *b, size_t *cursor);
+bool buffer_redo(Buffer *b, size_t *cursor);
+bool buffer_can_undo(const Buffer *b);
+bool buffer_can_redo(const Buffer *b);
+void buffer_undo_break(Buffer *b);
+void buffer_undo_begin(Buffer *b);
+void buffer_undo_end(Buffer *b);
+
+/* True if the text differs from the last save (or load). Undoing back to the
+ * saved state makes it unmodified again. */
+bool buffer_is_modified(const Buffer *b);
+void buffer_mark_saved(Buffer *b);
 
 #endif

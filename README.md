@@ -1,56 +1,110 @@
-# ted — терминальный редактор кода для людей
+# ted — a terminal code editor for humans
 
-Редактор, который открывается в терминале и с первой секунды ведёт себя как VS Code:
-`Ctrl+S`, `Ctrl+Z`, `Ctrl+C/V`, мышь, палитра команд — без изучения vim.
-Видение и дорожная карта — в [PLAN.md](PLAN.md).
+[![CI](https://github.com/zhuravkovigor/terminal-idea/actions/workflows/ci.yml/badge.svg)](https://github.com/zhuravkovigor/terminal-idea/actions/workflows/ci.yml)
 
-> Статус: **0.0.1, ранний каркас.** Готовы слой терминала, декодер ввода и текстовый буфер.
-> Самого редактора ещё нет — есть отладочный тестер клавиш.
+**English** · [Русский](README.ru.md)
 
-## Сборка
+`ted` is a code editor that lives in your terminal and behaves like VS Code from
+the first second: `Ctrl+S` saves, `Ctrl+Z` undoes, `Ctrl+C`/`Ctrl+V` copy and
+paste, the mouse works, and a command palette lets you find any action by name.
+No modes, nothing to memorise.
 
-Нужны только C-компилятор (gcc или clang) и `make`.
+It is for people who want the speed and reach of a terminal editor — over SSH,
+inside containers, in tmux — without first learning vim.
+
+> **Status: 0.0.1, early foundation.** The terminal layer, input decoder and
+> text buffer with undo/redo are done. The editor UI is not there yet; the
+> binary currently ships a key-tester tool.
+> The vision and roadmap are in [PLAN.md](PLAN.md) (Russian).
+
+## Goals
+
+- **Zero learning curve.** Keybindings everyone already knows from browsers and IDEs.
+- **Discoverable.** Every command is reachable from a searchable command palette.
+- **Fast.** Starts in milliseconds, never lags while typing, opens files of hundreds of megabytes.
+- **Never loses work.** Atomic saves, recovery after a crash or a dropped SSH session.
+- **Small and portable.** One C binary with no runtime dependencies beyond libc; Linux, macOS and the BSDs.
+
+## Building
+
+You need a C23 compiler (gcc ≥ 13 or clang ≥ 16) and `make`.
 
 ```bash
-make            # -> build/ted
-make test       # юнит-тесты
-make debug-test # тесты под AddressSanitizer + UBSan
-make smoke      # сквозной тест `ted --keys` в псевдотерминале (Linux)
-make keys       # запустить тестер клавиш
-make format     # отформатировать код (clang-format 22)
+make            # release build -> build/ted
+make test       # unit tests
+make debug-test # unit tests under AddressSanitizer + UndefinedBehaviorSanitizer
+make analyze    # static analysis with gcc -fanalyzer
+make smoke      # end-to-end test of `ted --keys` in a pseudo-terminal (Linux)
+make keys       # run the key tester
+make format     # format the code (clang-format 22)
+make check      # everything CI runs, in ~5 s
 ```
 
-CI ([.github/workflows/ci.yml](.github/workflows/ci.yml)) на каждый push и PR:
-сборка с `-Werror` на Linux (gcc, clang) и macOS, юнит-тесты, тесты под
-санитайзерами, сквозной тест в псевдотерминале и проверка форматирования.
+### Before you push
 
-## Тестер клавиш
+Run this once after cloning:
+
+```bash
+make hooks
+```
+
+It installs a `pre-push` git hook that runs `make check` on the commits being
+pushed (exported to a temporary directory, so uncommitted edits don't affect
+the result). If any check fails, nothing is pushed — broken code never reaches
+CI. A check whose tool is missing locally (for example clang-format of a
+different major version) is skipped with a note; CI still runs it.
+In an emergency: `git push --no-verify`.
+
+## Key tester
 
 ```bash
 build/ted --keys
 ```
 
-Показывает, как ваш терминал присылает клавиши, мышь, вставку и фокус: понятное
-имя события (`Ctrl+Shift+Left`) и сырые байты. Выход — `Ctrl+Q`.
-Пригодится, когда какое-то сочетание «не работает» в конкретном терминале или в tmux.
+Shows how your terminal reports keys, mouse, paste and focus: a readable event
+name (`Ctrl+Shift+Left`) plus the raw bytes. `Ctrl+Q` quits. Useful when a
+shortcut "doesn't work" in a particular terminal or inside tmux.
 
-## Структура
+## Architecture
 
-| Файл | Что внутри |
+| File | What it does |
 |---|---|
-| `src/term.c` | raw-режим, альтернативный экран, мышь, bracketed paste, фокус, kitty keyboard protocol; восстановление терминала при выходе, краше и `SIGHUP` |
-| `src/input.c` | декодер ввода: клавиши с модификаторами (xterm, kitty, rxvt, Linux console), UTF-8, мышь SGR/X10, вставка; таймаут одиночного Esc |
-| `src/buffer.c` | хранение текста: piece table в сбалансированном дереве (treap); вставка, удаление и поиск строки за O(log n); загрузка файла и атомарное сохранение |
-| `src/utf8.c` | кодирование/декодирование UTF-8 |
-| `src/util.c` | `xmalloc`, `fatal`, безопасный `bprintf` |
-| `src/main.c` | точка входа, `--keys` |
-| `tests/` | юнит-тесты (ввод, буфер; буфер сверяется со строкой-эталоном на 20 000 случайных правок) и сквозной тест в псевдотерминале |
+| `src/term.c` | Raw mode, alternate screen, mouse, bracketed paste, focus events, kitty keyboard protocol. Restores the terminal on exit, crash and `SIGHUP`. |
+| `src/input.c` | Input decoder: keys with modifiers (xterm, kitty, rxvt, Linux console), UTF-8, SGR/X10 mouse, paste, lone-Esc timeout. Pure parser with no I/O, fully unit-tested. |
+| `src/buffer.c` | Text storage: a piece table kept in a balanced tree (treap). Insert, delete and line lookup in O(log n); file loading and atomic saving. |
+| `src/undo.c` | Undo/redo. Each change is stored as a swap of pieces, so history never copies text. Typing is grouped by word, Backspace runs by run, and callers can group arbitrary edits. |
+| `src/utf8.c` | UTF-8 encoding and decoding. |
+| `src/util.c` | `xmalloc`, `fatal`, bounded `bprintf`. |
+| `src/main.c` | Entry point, `--keys`. |
+| `tests/` | Unit tests, including randomised tests that check the buffer and undo history against a plain-string model, and an end-to-end pseudo-terminal test. |
 
-Парсер ввода (`InputParser`) не делает I/O: байты на вход — события на выход.
-Поэтому он полностью покрывается тестами без настоящего терминала.
+Performance on a 95 MB, 2-million-line file: load in ~50 ms, any edit or
+line lookup in ~2–3 µs even after 300 000 random edits.
 
-## Соглашения
+## Code quality rules
 
-- C17 + POSIX, без внешних зависимостей; сборка без предупреждений с `-Wall -Wextra -Wpedantic`.
-- Код и комментарии — на английском, документация — на русском.
-- Форматирование — `make format` (clang-format).
+Quality is enforced by tools, not by review comments:
+
+- **C23** (`-std=c23`): `bool`, `nullptr`, `[[nodiscard]]`, `[[noreturn]]`, `static_assert`.
+- **Every warning is an error**, always — there is no switch to turn `-Werror` off.
+  The warning set includes `-Wconversion`, `-Wsign-conversion`, `-Wshadow`,
+  `-Wvla`, `-Wimplicit-fallthrough`, `-Wcast-qual`, `-Wformat=2`, `-Wnull-dereference`
+  and compiler-specific checks (see the [Makefile](Makefile)).
+- **`[[nodiscard]]`** on functions whose result must be checked (saving a file,
+  loading a file, allocating, decoding input).
+- **Hardened builds**: `_FORTIFY_SOURCE=3`, `-fstack-protector-strong`.
+- **Static analysis**: `gcc -fanalyzer` must pass with zero findings.
+- **Sanitizers**: all tests also run under ASan + UBSan, and any finding fails the run.
+- **Formatting**: `clang-format`, checked in CI.
+
+CI ([.github/workflows/ci.yml](.github/workflows/ci.yml)) runs all of the above
+on every push and pull request, on Linux (gcc and clang) and macOS.
+
+## Conventions
+
+- C23 + POSIX, no external dependencies.
+- Code and comments are in English. The design notes in `PLAN.md` are in Russian.
+
+## License
+
+Not chosen yet (MIT or BSD-2-Clause are the candidates).

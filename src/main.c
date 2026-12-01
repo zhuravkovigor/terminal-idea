@@ -33,7 +33,7 @@ static const char *event_kind(EventType t) {
     return "NONE";
 }
 
-static void say(const char *fmt, ...) PRINTF_LIKE(1, 2);
+PRINTF_LIKE(1, 2) static void say(const char *fmt, ...);
 static void say(const char *fmt, ...) {
     char buf[512];
     va_list ap;

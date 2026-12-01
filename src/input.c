@@ -3,6 +3,7 @@
 #include "utf8.h"
 #include "util.h"
 
+#include <assert.h>
 #include <errno.h>
 #include <poll.h>
 #include <stdint.h>
@@ -21,8 +22,11 @@
 static const char PASTE_END[] = "\x1b[201~";
 #define PASTE_END_LEN (sizeof PASTE_END - 1)
 
-/* Internal: returned by the CSI parser when a bracketed paste begins. */
-#define EV_PASTE_BEGIN ((EventType)100)
+/* The CSI parser reports "bracketed paste begins" as EV_PASTE with text == nullptr;
+ * real paste events always carry text. */
+static bool is_paste_begin(const InputEvent *ev) {
+    return ev->type == EV_PASTE && ev->text == nullptr;
+}
 
 /* ------------------------------------------------------------------------ */
 /* Helpers                                                                   */
@@ -118,7 +122,7 @@ static void parse_control(unsigned char c, InputEvent *ev) {
 }
 
 /* cb: SGR button byte; x, y: 1-based. */
-static void fill_mouse(InputEvent *ev, int cb, int x, int y, int released) {
+static void fill_mouse(InputEvent *ev, int cb, int x, int y, bool released) {
     if (cb < 0) cb = 0;
     ev->type = EV_MOUSE;
     ev->mods = 0;
@@ -148,7 +152,7 @@ static void fill_mouse(InputEvent *ev, int cb, int x, int y, int released) {
 /* Escape sequence parsers. Each returns bytes consumed, or 0 = need more.  */
 /* ------------------------------------------------------------------------ */
 
-static size_t parse_one(const unsigned char *b, size_t n, InputEvent *ev, int force);
+static size_t parse_one(const unsigned char *b, size_t n, InputEvent *ev, bool force);
 
 /* b starts with ESC [ */
 static size_t parse_csi(const unsigned char *b, size_t n, InputEvent *ev) {
@@ -168,7 +172,7 @@ static size_t parse_csi(const unsigned char *b, size_t n, InputEvent *ev) {
     unsigned char prefix = 0;
     if (b[i] >= 0x3c && b[i] <= 0x3f) prefix = b[i++]; /* < = > ? */
 
-    int p[8] = {0};
+    int p[8] = {};
     size_t np = 0;
     int any = 0, sub = 0, overflow = 0;
     unsigned char final = 0;
@@ -240,8 +244,14 @@ static size_t parse_csi(const unsigned char *b, size_t n, InputEvent *ev) {
     case 'c': set_key(ev, KEY_RIGHT, MOD_SHIFT); break;
     case 'd': set_key(ev, KEY_LEFT, MOD_SHIFT); break;
     case 'Z': set_key(ev, KEY_TAB, mods | MOD_SHIFT); break;
-    case 'I': ev->type = EV_FOCUS, ev->focused = 1; break;
-    case 'O': ev->type = EV_FOCUS, ev->focused = 0; break;
+    case 'I':
+        ev->type = EV_FOCUS;
+        ev->focused = true;
+        break;
+    case 'O':
+        ev->type = EV_FOCUS;
+        ev->focused = false;
+        break;
 
     case 'M': /* legacy X10 mouse: CSI M <b> <x> <y>, each byte offset by 32 */
         if (count) {
@@ -251,7 +261,7 @@ static size_t parse_csi(const unsigned char *b, size_t n, InputEvent *ev) {
         if (n < len + 3) return 0;
         {
             int cb = b[len] - 32, x = b[len + 1] - 32, y = b[len + 2] - 32;
-            int released = (cb & 3) == 3 && !(cb & (32 | 64));
+            bool released = (cb & 3) == 3 && !(cb & (32 | 64));
             fill_mouse(ev, cb, x, y, released);
         }
         return len + 3;
@@ -271,7 +281,7 @@ static size_t parse_csi(const unsigned char *b, size_t n, InputEvent *ev) {
     case '$': {
         int code = P(0);
         if (final == '~' && code == 200) {
-            ev->type = EV_PASTE_BEGIN;
+            ev->type = EV_PASTE; /* begin marker, see is_paste_begin() */
             break;
         }
         if (final == '~' && code == 27) { /* xterm modifyOtherKeys */
@@ -324,7 +334,7 @@ static size_t parse_ss3(const unsigned char *b, InputEvent *ev) {
 }
 
 /* b starts with ESC */
-static size_t parse_escape(const unsigned char *b, size_t n, InputEvent *ev, int force) {
+static size_t parse_escape(const unsigned char *b, size_t n, InputEvent *ev, bool force) {
     if (n < 2) {
         if (!force) return 0;
         set_key(ev, KEY_ESC, 0);
@@ -353,7 +363,7 @@ static size_t parse_escape(const unsigned char *b, size_t n, InputEvent *ev, int
     return r + 1;
 }
 
-static size_t parse_one(const unsigned char *b, size_t n, InputEvent *ev, int force) {
+static size_t parse_one(const unsigned char *b, size_t n, InputEvent *ev, bool force) {
     unsigned char c = b[0];
     if (c == ESC) return parse_escape(b, n, ev, force);
     if (c < 0x20 || c == 0x7f) {
@@ -400,7 +410,7 @@ size_t parser_feed(InputParser *p, const void *data, size_t n) {
     return n;
 }
 
-int parser_pending(const InputParser *p) {
+bool parser_pending(const InputParser *p) {
     return p->len > 0 && !p->in_paste;
 }
 
@@ -421,7 +431,7 @@ static void paste_append(InputParser *p, const unsigned char *s, size_t n) {
     for (size_t i = 0; i < n; i++) {
         unsigned char c = s[i];
         if (c == '\n' && p->paste_last_cr) {
-            p->paste_last_cr = 0;
+            p->paste_last_cr = false;
             continue;
         }
         p->paste_last_cr = c == '\r';
@@ -444,12 +454,12 @@ static size_t paste_end_partial(const unsigned char *s, size_t n) {
     return 0;
 }
 
-static int next_paste(InputParser *p, InputEvent *ev) {
+static bool next_paste(InputParser *p, InputEvent *ev) {
     size_t end = find_paste_end(p->buf, p->len);
     if (end != SIZE_MAX) {
         paste_append(p, p->buf, end);
         consume(p, end + PASTE_END_LEN);
-        p->in_paste = 0;
+        p->in_paste = false;
         ev->type = EV_PASTE;
         ev->text = p->paste ? p->paste : "";
         ev->text_len = p->paste_len;
@@ -461,7 +471,7 @@ static int next_paste(InputParser *p, InputEvent *ev) {
     return 0;
 }
 
-int parser_next(InputParser *p, InputEvent *ev, int force) {
+bool parser_next(InputParser *p, InputEvent *ev, bool force) {
     for (;;) {
         memset(ev, 0, sizeof *ev);
         if (p->in_paste) return next_paste(p, ev);
@@ -474,10 +484,10 @@ int parser_next(InputParser *p, InputEvent *ev, int force) {
         memcpy(ev->raw, p->buf, ev->raw_len);
         consume(p, used);
 
-        if (ev->type == EV_PASTE_BEGIN) {
-            p->in_paste = 1;
+        if (is_paste_begin(ev)) {
+            p->in_paste = true;
             p->paste_len = 0;
-            p->paste_last_cr = 0;
+            p->paste_last_cr = false;
             if (p->paste) p->paste[0] = '\0';
             continue;
         }
@@ -501,9 +511,9 @@ void input_free(void) {
 
 int input_read(InputEvent *ev, int timeout_ms) {
     for (;;) {
-        if (parser_next(&g_in, ev, 0)) return 1;
+        if (parser_next(&g_in, ev, false)) return 1;
 
-        int pending = parser_pending(&g_in);
+        bool pending = parser_pending(&g_in);
         int wait = timeout_ms;
         if (pending && (wait < 0 || wait > ESC_TIMEOUT_MS)) wait = ESC_TIMEOUT_MS;
 
@@ -520,7 +530,7 @@ int input_read(InputEvent *ev, int timeout_ms) {
         }
         if (r == 0) {
             /* Nothing more arrived: whatever is buffered is complete as-is. */
-            if (pending && parser_next(&g_in, ev, 1)) return 1;
+            if (pending && parser_next(&g_in, ev, true)) return 1;
             return 0;
         }
         if (nfds == 2 && (fds[1].revents & POLLIN)) {
@@ -545,11 +555,16 @@ int input_read(InputEvent *ev, int timeout_ms) {
 /* Description                                                               */
 /* ------------------------------------------------------------------------ */
 
+static_assert(KEY_SPECIAL > 0x10FFFF, "special keys must not collide with Unicode");
+
 static const char *const special_names[] = {
     "Esc", "Enter",  "Tab",      "Backspace", "Up",     "Down", "Left", "Right", "Home",
     "End", "PageUp", "PageDown", "Insert",    "Delete", "F1",   "F2",   "F3",    "F4",
     "F5",  "F6",     "F7",       "F8",        "F9",     "F10",  "F11",  "F12",
 };
+
+static_assert(sizeof special_names / sizeof special_names[0] == KEY_SPECIAL_END - KEY_SPECIAL,
+              "special_names must list every special key");
 
 static size_t describe_mods(char *out, size_t size, size_t len, unsigned mods) {
     if (mods & MOD_CTRL) len = bprintf(out, size, len, "Ctrl+");

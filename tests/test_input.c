@@ -26,7 +26,7 @@ static int first_event(const char *bytes, size_t n, InputEvent *ev, size_t *left
     int r = parser_next(&p, ev, 1);
     *left = p.len;
     parser_free(&p);
-    ev->text = NULL; /* would dangle */
+    ev->text = nullptr; /* would dangle */
     return r;
 }
 

@@ -17,7 +17,7 @@ void *xrealloc(void *ptr, size_t n) {
     return p;
 }
 
-_Noreturn void fatal(const char *fmt, ...) {
+[[noreturn]] void fatal(const char *fmt, ...) {
     term_shutdown();
     fputs("ted: ", stderr);
     va_list ap;
