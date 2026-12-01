@@ -21,4 +21,17 @@
 [[nodiscard]] PRINTF_LIKE(4, 5) size_t
     bprintf(char *buf, size_t cap, size_t len, const char *fmt, ...);
 
+/* Growable byte string. Zero-initialise ({}) before use; always NUL-terminated
+ * once anything was appended. */
+typedef struct {
+    char *data;
+    size_t len, cap;
+} Str;
+
+void str_append(Str *s, const void *data, size_t n);
+void str_puts(Str *s, const char *text);
+PRINTF_LIKE(2, 3) void str_printf(Str *s, const char *fmt, ...);
+void str_clear(Str *s); /* length 0, keeps the memory */
+void str_free(Str *s);
+
 #endif

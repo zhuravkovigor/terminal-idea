@@ -12,9 +12,9 @@ No modes, nothing to memorise.
 It is for people who want the speed and reach of a terminal editor — over SSH,
 inside containers, in tmux — without first learning vim.
 
-> **Status: 0.0.1, early foundation.** The terminal layer, input decoder and
-> text buffer with undo/redo are done. The editor UI is not there yet; the
-> binary currently ships a key-tester tool.
+> **Status: 0.0.1, early foundation.** The terminal layer, input decoder, text
+> buffer with undo/redo and the screen renderer are done. `ted FILE` opens a
+> read-only, scrollable preview; editing is the next step.
 > The vision and roadmap are in [PLAN.md](PLAN.md) (Russian).
 
 ## Goals
@@ -55,6 +55,15 @@ CI. A check whose tool is missing locally (for example clang-format of a
 different major version) is skipped with a note; CI still runs it.
 In an emergency: `git push --no-verify`.
 
+## Usage
+
+```bash
+build/ted path/to/file   # read-only preview for now
+```
+
+Scroll with the arrows, `PgUp`/`PgDn`, `Ctrl+Home`/`Ctrl+End` or the mouse
+wheel; `Ctrl+Q` quits.
+
 ## Key tester
 
 ```bash
@@ -73,10 +82,12 @@ shortcut "doesn't work" in a particular terminal or inside tmux.
 | `src/input.c` | Input decoder: keys with modifiers (xterm, kitty, rxvt, Linux console), UTF-8, SGR/X10 mouse, paste, lone-Esc timeout. Pure parser with no I/O, fully unit-tested. |
 | `src/buffer.c` | Text storage: a piece table kept in a balanced tree (treap). Insert, delete and line lookup in O(log n); file loading and atomic saving. |
 | `src/undo.c` | Undo/redo. Each change is stored as a swap of pieces, so history never copies text. Typing is grouped by word, Backspace runs by run, and callers can group arbitrary edits. |
-| `src/utf8.c` | UTF-8 encoding and decoding. |
+| `src/render.c` | Screen renderer: the UI draws each frame into a cell grid; only the cells that changed since the last frame are sent to the terminal, inside a synchronized update (no flicker). Handles wide CJK/emoji characters and combining marks. |
+| `src/editor.c` | The editor loop: reads input, updates state, draws the frame. Currently a read-only viewer with line numbers and a status bar. |
+| `src/utf8.c` | UTF-8 encoding/decoding and terminal character widths. |
 | `src/util.c` | `xmalloc`, `fatal`, bounded `bprintf`. |
 | `src/main.c` | Entry point, `--keys`. |
-| `tests/` | Unit tests, including randomised tests that check the buffer and undo history against a plain-string model, and an end-to-end pseudo-terminal test. |
+| `tests/` | Unit tests, including randomised tests that check the buffer and undo history against a plain-string model and feed the renderer's output through a small terminal emulator; end-to-end tests in a pseudo-terminal. |
 
 Performance on a 95 MB, 2-million-line file: load in ~50 ms, any edit or
 line lookup in ~2–3 µs even after 300 000 random edits.

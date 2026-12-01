@@ -1,3 +1,4 @@
+#include "editor.h"
 #include "input.h"
 #include "term.h"
 #include "util.h"
@@ -119,6 +120,7 @@ static int run_key_tester(void) {
 }
 
 int main(int argc, char **argv) {
+    const char *file = nullptr;
     for (int i = 1; i < argc; i++) {
         const char *a = argv[i];
         if (strcmp(a, "-h") == 0 || strcmp(a, "--help") == 0) {
@@ -135,11 +137,11 @@ int main(int argc, char **argv) {
             usage(stderr);
             return 2;
         }
+        if (file) {
+            fprintf(stderr, "ted: only one file can be opened for now\n");
+            return 2;
+        }
+        file = a;
     }
-
-    fprintf(stderr,
-            "ted %s: the editor itself is not implemented yet.\n"
-            "Try the key tester: ted --keys\n",
-            TED_VERSION);
-    return 1;
+    return editor_run(file);
 }

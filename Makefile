@@ -6,7 +6,7 @@
 #   make debug-test run unit tests under sanitizers
 #   make analyze    static analysis (gcc -fanalyzer), warnings are errors
 #   make keys       run the interactive key tester
-#   make smoke      end-to-end test of `ted --keys` in a pseudo-terminal (Linux)
+#   make smoke      end-to-end tests in a pseudo-terminal (Linux): key tester, viewer
 #   make format     reformat sources; make format-check only checks
 #   make check      everything CI runs (format, build, tests, sanitizers, analyzer, smoke)
 #   make hooks      install the git pre-push hook that runs `make check` before every push
@@ -100,7 +100,7 @@ keys: $(BUILD)/ted
 	./$(BUILD)/ted --keys
 
 smoke: $(BUILD)/ted
-	sh tests/smoke_keys.sh ./$(BUILD)/ted
+	@for t in tests/smoke_*.sh; do echo "== $$t"; sh $$t ./$(BUILD)/ted || exit 1; done
 
 install: $(BUILD)/ted
 	install -d $(DESTDIR)$(PREFIX)/bin
