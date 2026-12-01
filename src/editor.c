@@ -2,6 +2,7 @@
 #include "clipboard.h"
 #include "highlight.h"
 #include "layout.h"
+#include "search.h"
 #include "syntax.h"
 #include "term.h"
 #include "utf8.h"
@@ -23,6 +24,7 @@ enum {
 };
 
 static const Style STYLE_SELECTION = {.fg = COLOR_IDX(255), .bg = COLOR_IDX(25)};
+static const Style STYLE_MATCH = {.fg = COLOR_IDX(16), .bg = COLOR_IDX(179)};
 
 /* Colours of the token kinds (256-colour palette, readable on dark backgrounds). */
 static const Style STYLE_SYNTAX[HL_COUNT] = {
@@ -79,6 +81,18 @@ struct Editor {
     int clicks; /* 1, 2 (word) or 3 (line) */
 
     Highlighter hl; /* syntax colours; hl.syn is nullptr for plain text */
+
+    /* Find bar (Ctrl+F) */
+    bool finding;       /* the bar is open */
+    Str query;          /* what is typed in it */
+    size_t query_cur;   /* cursor in the query, in bytes */
+    bool query_fresh;   /* prefilled: the first typed character replaces it */
+    bool match_case;    /* Alt+C: case-sensitive even for a lower-case query */
+    bool whole_word;    /* Alt+W */
+    Matches matches;    /* all matches of the query; drawn while the bar is open */
+    size_t match;       /* index of the current match */
+    size_t find_origin; /* cursor when the bar opened: incremental search starts here */
+    Str last_query;     /* for F3 / Shift+F3 after the bar is closed */
 };
 
 /* ------------------------------------------------------------------------ */
@@ -518,6 +532,216 @@ static void undo(Editor *e, bool redo) {
     move_to(e, at);
 }
 
+/* ------------------------------------------------------------------------ */
+/* Find                                                                      */
+/* ------------------------------------------------------------------------ */
+
+/* Smart case: a query with an upper-case letter matches case-sensitively. */
+static bool find_ignore_case(const Editor *e) {
+    return !e->match_case && !search_has_upper(e->query.data, e->query.len);
+}
+
+static void select_match(Editor *e, size_t i) {
+    e->match = i;
+    e->anchor = e->matches.pos[i];
+    e->cur = e->matches.pos[i] + e->matches.len;
+    e->has_sel = true;
+    e->want_col = -1;
+}
+
+/* Recompute the matches and select the first one at or after `from`. */
+static void find_update(Editor *e, size_t from) {
+    matches_find(&e->matches, e->buf, e->query.data, e->query.len, find_ignore_case(e),
+                 e->whole_word);
+    if (e->matches.n == 0) { /* nothing (yet): stay where the search started */
+        e->has_sel = false;
+        e->cur = e->find_origin;
+        return;
+    }
+    size_t i = matches_at_or_after(&e->matches, from);
+    select_match(e, i < e->matches.n ? i : 0);
+}
+
+static void find_step(Editor *e, bool backward) {
+    size_t n = e->matches.n;
+    if (n == 0) return;
+    size_t i =
+        backward ? (e->match == 0 ? n - 1 : e->match - 1) : (e->match + 1 == n ? 0 : e->match + 1);
+    if (!backward && i == 0 && n > 1) set_message(e, false, "wrapped to the top");
+    if (backward && i == n - 1 && n > 1) set_message(e, false, "wrapped to the bottom");
+    select_match(e, i);
+}
+
+static void set_query(Editor *e, const char *text, size_t len) {
+    str_clear(&e->query);
+    str_append(&e->query, "", 0);
+    str_append(&e->query, text, len);
+    e->query_cur = e->query.len;
+}
+
+/* Ctrl+F: the selection (on one line) or the previous query becomes the query. */
+static void find_open(Editor *e) {
+    size_t a, b;
+    bool sel = sel_range(e, &a, &b);
+    if (sel && b - a <= 256 && buffer_line_of(e->buf, a) == buffer_line_of(e->buf, b)) {
+        char text[256];
+        set_query(e, text, buffer_read(e->buf, a, text, b - a));
+    } else {
+        set_query(e, e->last_query.data, e->last_query.len);
+    }
+    e->query_fresh = e->query.len > 0;
+    e->finding = true;
+    e->find_origin = sel ? a : e->cur;
+    if (e->query.len) find_update(e, e->find_origin);
+}
+
+/* Close the bar. The current match stays selected, so it can be copied or
+ * typed over. (With no match, find_update() already put the cursor back.) */
+static void find_close(Editor *e) {
+    e->finding = false;
+    if (e->query.len) {
+        str_clear(&e->last_query);
+        str_append(&e->last_query, e->query.data, e->query.len);
+    }
+    buffer_undo_break(e->buf);
+}
+
+/* F3 / Shift+F3 with the bar closed: the next / previous match of the last query. */
+static void find_again(Editor *e, bool backward) {
+    if (e->last_query.len == 0) {
+        set_message(e, false, "Nothing to find yet: press Ctrl+F");
+        return;
+    }
+    set_query(e, e->last_query.data, e->last_query.len);
+    size_t a = e->cur, b = e->cur;
+    sel_range(e, &a, &b);
+    matches_find(&e->matches, e->buf, e->query.data, e->query.len, find_ignore_case(e),
+                 e->whole_word);
+    size_t n = e->matches.n;
+    if (n == 0) {
+        set_message(e, true, "No matches for \"%s\"", e->query.data);
+        return;
+    }
+    size_t i = matches_at_or_after(&e->matches, backward ? a : b);
+    if (backward)
+        i = i == 0 ? n - 1 : i - 1;
+    else if (i == n)
+        i = 0;
+    select_match(e, i);
+    set_message(e, false, "%zu of %zu%s", i + 1, n, e->matches.capped ? "+" : "");
+    buffer_undo_break(e->buf);
+}
+
+/* Edit the query; returns false for keys the bar does not handle (they close
+ * it and act on the text as usual, e.g. Ctrl+S). */
+static bool handle_find_key(Editor *e, uint32_t key, unsigned mods) {
+    bool ctrl = mods & MOD_CTRL, alt = mods & MOD_ALT, shift = mods & MOD_SHIFT;
+    Str *q = &e->query;
+    bool changed = false;
+
+    if (alt && !ctrl && (key == 'c' || key == 'w')) { /* option toggles */
+        if (key == 'c')
+            e->match_case = !e->match_case;
+        else
+            e->whole_word = !e->whole_word;
+        find_update(e, e->find_origin);
+        return true;
+    }
+    if (ctrl || alt) {
+        if (ctrl && !alt && key == 'f') { /* Ctrl+F again: select the query to retype it */
+            e->query_fresh = true;
+            return true;
+        }
+        if (key == KEY_BACKSPACE || (ctrl && key == 'h')) { /* delete a word */
+            size_t to = e->query_cur, from = to;
+            while (from > 0 && q->data[from - 1] == ' ') from--;
+            while (from > 0 && q->data[from - 1] != ' ') from--;
+            memmove(q->data + from, q->data + to, q->len - to + 1);
+            q->len -= to - from;
+            e->query_cur = from;
+            e->query_fresh = false;
+            find_update(e, e->find_origin);
+            return true;
+        }
+        return false;
+    }
+
+    switch (key) {
+    case KEY_ESC: find_close(e); return true;
+    case KEY_ENTER:
+    case KEY_F3: find_step(e, shift); return true;
+    case KEY_DOWN: find_step(e, false); return true;
+    case KEY_UP: find_step(e, true); return true;
+    case KEY_LEFT:
+        e->query_cur = layout_prev_boundary(q->data, q->len, e->query_cur);
+        e->query_fresh = false;
+        return true;
+    case KEY_RIGHT:
+        e->query_cur = layout_next_boundary(q->data, q->len, e->query_cur);
+        e->query_fresh = false;
+        return true;
+    case KEY_HOME:
+        e->query_cur = 0;
+        e->query_fresh = false;
+        return true;
+    case KEY_END:
+        e->query_cur = q->len;
+        e->query_fresh = false;
+        return true;
+    case KEY_BACKSPACE:
+    case KEY_DELETE: {
+        size_t from = e->query_cur, to = e->query_cur;
+        if (e->query_fresh) {
+            from = 0;
+            to = q->len;
+        } else if (key == KEY_BACKSPACE) {
+            from = layout_prev_boundary(q->data, q->len, e->query_cur);
+        } else {
+            to = layout_next_boundary(q->data, q->len, e->query_cur);
+        }
+        memmove(q->data + from, q->data + to, q->len - to + 1);
+        q->len -= to - from;
+        e->query_cur = from;
+        changed = true;
+        break;
+    }
+    default:
+        if (key < 0x20 || key >= KEY_SPECIAL || key == 0x7F)
+            return false; /* PgDn, F5, ...: close, act */
+        if (e->query_fresh) set_query(e, "", 0);
+        char u[4];
+        size_t n = utf8_encode(key, u);
+        Str tail = {};
+        str_append(&tail, q->data + e->query_cur, q->len - e->query_cur);
+        q->len = e->query_cur;
+        str_append(q, u, n);
+        str_append(q, tail.data, tail.len);
+        e->query_cur += n;
+        str_free(&tail);
+        changed = true;
+        break;
+    }
+    e->query_fresh = false;
+    if (changed) find_update(e, e->find_origin);
+    return true;
+}
+
+/* Pasting into the bar adds the first line of the text to the query. */
+static void find_paste(Editor *e, const char *text, size_t len) {
+    size_t n = 0;
+    while (n < len && text[n] != '\n' && text[n] != '\r') n++;
+    if (e->query_fresh) set_query(e, "", 0);
+    Str tail = {};
+    str_append(&tail, e->query.data + e->query_cur, e->query.len - e->query_cur);
+    e->query.len = e->query_cur;
+    str_append(&e->query, text, n);
+    str_append(&e->query, tail.data, tail.len);
+    e->query_cur += n;
+    str_free(&tail);
+    e->query_fresh = false;
+    find_update(e, e->find_origin);
+}
+
 static bool is_movement(uint32_t key) {
     return key == KEY_LEFT || key == KEY_RIGHT || key == KEY_UP || key == KEY_DOWN ||
            key == KEY_PAGE_UP || key == KEY_PAGE_DOWN || key == KEY_HOME || key == KEY_END;
@@ -596,6 +820,10 @@ static void handle_key(Editor *e, uint32_t key, unsigned mods) {
         e->has_sel = false;
         return;
     }
+    if (key == KEY_F3) {
+        find_again(e, shift);
+        return;
+    }
 
     if (ctrl && !alt) {
         switch (key) {
@@ -609,6 +837,7 @@ static void handle_key(Editor *e, uint32_t key, unsigned mods) {
         case 'c': copy(e, false); return;
         case 'x': copy(e, true); return;
         case 'v': paste(e, e->clip.data, e->clip.len); return;
+        case 'f': find_open(e); return;
         case 'h': /* many terminals send Ctrl+Backspace as Ctrl+H */
             before_edit(e);
             if (!delete_selection(e)) erase(e, word_target(e, false), e->cur);
@@ -756,14 +985,25 @@ void editor_handle(Editor *e, const InputEvent *ev) {
     switch (ev->type) {
     case EV_KEY:
         e->message[0] = '\0';
+        if (e->finding) {
+            if (handle_find_key(e, ev->key, ev->mods)) break;
+            find_close(e); /* any other command closes the bar and runs as usual */
+        }
         handle_key(e, ev->key, ev->mods);
         break;
     case EV_PASTE:
         e->message[0] = '\0';
         e->quit_armed = false;
-        paste(e, ev->text, ev->text_len);
+        if (e->finding)
+            find_paste(e, ev->text, ev->text_len);
+        else
+            paste(e, ev->text, ev->text_len);
         break;
-    case EV_MOUSE: handle_mouse(e, ev, &follow); break;
+    case EV_MOUSE:
+        if (e->finding && ev->mouse.button == MOUSE_LEFT && ev->mouse.action == MOUSE_PRESS)
+            find_close(e); /* clicking in the text leaves the bar */
+        handle_mouse(e, ev, &follow);
+        break;
     case EV_RESIZE: break;
     case EV_FOCUS:
     case EV_UNKNOWN:
@@ -784,6 +1024,8 @@ static void draw_line(Editor *e, Screen *s, int row, int x0, int width, size_t l
     size_t start = load_line(e, line), pos = 0;
     const HlSpans *spans = highlighter_line(&e->hl, e->buf, line, e->line.data, e->line.len);
     size_t span = 0;
+    const Matches *m = &e->matches;
+    size_t k = e->finding ? matches_ending_after(m, start) : m->n; /* matches drawn while finding */
     int col = 0;
     Glyph g;
     int right = e->left + width;
@@ -793,18 +1035,21 @@ static void draw_line(Editor *e, Screen *s, int row, int x0, int width, size_t l
             span < spans->n && spans->v[span].start <= g.start ? spans->v[span].cls : HL_NONE;
         if (g.col + g.width <= e->left) continue;
         if (g.col >= right) break;
-        bool selected = start + g.start >= sel_from && start + g.start < sel_to;
+        size_t at = start + g.start;
+        bool selected = at >= sel_from && at < sel_to;
+        while (k < m->n && m->pos[k] + m->len <= at) k++;
+        bool matched = k < m->n && m->pos[k] <= at;
+        Style st = selected ? STYLE_SELECTION : matched ? STYLE_MATCH : STYLE_SYNTAX[cls];
         bool cut = g.col < e->left || g.col + g.width > right; /* a wide glyph cut by an edge */
-        if (g.tab || cut) { /* blank cells; only a selection makes them visible */
-            if (selected) {
+        if (g.tab || cut) { /* blank cells; only a selection or a match makes them visible */
+            if (selected || matched) {
                 int from = g.col > e->left ? g.col : e->left;
                 int to = g.col + g.width < right ? g.col + g.width : right;
-                screen_fill(s, row, x0 + from - e->left, to - from, STYLE_SELECTION);
+                screen_fill(s, row, x0 + from - e->left, to - from, st);
             }
             continue;
         }
-        screen_put(s, row, x0 + g.col - e->left, e->line.data + g.start, g.len,
-                   selected ? STYLE_SELECTION : STYLE_SYNTAX[cls]);
+        screen_put(s, row, x0 + g.col - e->left, e->line.data + g.start, g.len, st);
     }
     /* A selected line break shows as one highlighted cell after the text. */
     size_t brk = start + e->line.len;
@@ -817,6 +1062,41 @@ static int count_chunk_chars(const char *data, size_t len, void *ud) {
     size_t *n = ud;
     for (size_t i = 0; i < len; i++) *n += ((unsigned char)data[i] & 0xC0) != 0x80;
     return 0;
+}
+
+/* The find bar replaces the status bar; returns the screen column of its cursor. */
+static int draw_find_bar(Editor *e, Screen *s) {
+    int row = screen_rows(s) - 1, cols = screen_cols(s);
+    screen_fill(s, row, 0, cols, STYLE_STATUS);
+    int col = screen_put(s, row, 1, "Find: ", strlen("Find: "), STYLE_STATUS_NAME);
+    int qx = col;
+    col = screen_put(s, row, col, e->query.data, e->query.len,
+                     e->query_fresh ? STYLE_SELECTION : STYLE_STATUS);
+    int cursor = qx + layout_col_of(e->query.data, e->query.len, e->query_cur, TAB_WIDTH);
+
+    char info[96] = "";
+    bool none = e->query.len > 0 && e->matches.n == 0;
+    if (none)
+        snprintf(info, sizeof info, "  No matches");
+    else if (e->query.len)
+        snprintf(info, sizeof info, "  %zu of %zu%s", e->match + 1, e->matches.n,
+                 e->matches.capped ? "+" : "");
+    col = screen_put(s, row, col, info, strlen(info), none ? STYLE_STATUS_ERROR : STYLE_STATUS);
+    if (e->message[0]) {
+        char note[192];
+        snprintf(note, sizeof note, "  (%s)", e->message);
+        col = screen_put(s, row, col, note, strlen(note), STYLE_STATUS);
+    }
+
+    /* Right side: option toggles and keys. */
+    char opts[160];
+    snprintf(opts, sizeof opts,
+             " %s Alt+C case  %s Alt+W word   Enter next  Shift+Enter prev  Esc close ",
+             e->match_case ? "[x]" : "[ ]", e->whole_word ? "[x]" : "[ ]");
+    int opts_len = (int)strlen(opts);
+    if (col + 2 + opts_len <= cols)
+        screen_put(s, row, cols - opts_len, opts, (size_t)opts_len, STYLE_STATUS_HINT);
+    return cursor < cols ? cursor : cols - 1;
 }
 
 static void draw_status(Editor *e, Screen *s) {
@@ -879,6 +1159,11 @@ void editor_draw(Editor *e, Screen *s) {
             screen_put(s, r, 1, num, (size_t)n,
                        line == current ? STYLE_GUTTER_CURRENT : STYLE_GUTTER);
         draw_line(e, s, r, x0, width, line, sel_from, sel_to);
+    }
+    if (e->finding) {
+        int bar_cursor = draw_find_bar(e, s);
+        screen_set_cursor(s, screen_rows(s) - 1, bar_cursor, true);
+        return;
     }
     draw_status(e, s);
 
@@ -962,6 +1247,9 @@ void editor_free(Editor *e) {
     str_free(&e->line);
     str_free(&e->clip);
     highlighter_free(&e->hl);
+    matches_free(&e->matches);
+    str_free(&e->query);
+    str_free(&e->last_query);
     free(e->path);
     free(e);
 }

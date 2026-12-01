@@ -77,6 +77,11 @@ else
     fail=1
 fi
 
+# Find: Ctrl+F, type, Enter for the second match, Esc, type over it.
+printf 'alpha beta alpha\n' >"$dir/find.txt"
+run "$dir/find.txt" '\006' 'alpha' "$ENTER" "$ESC" 'X' "$CTRL_S" "$CTRL_Q"
+expect_file "$dir/find.txt" 'alpha beta X' "find the second match and replace it by typing"
+
 # Unsaved changes: the first Ctrl+Q only warns, the second quits without saving.
 printf 'keep me\n' >"$dir/guard.txt"
 run "$dir/guard.txt" 'XX' "$CTRL_Q" "$CTRL_Q"

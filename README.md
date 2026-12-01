@@ -13,7 +13,8 @@ It is for people who want the speed and reach of a terminal editor — over SSH,
 inside containers, in tmux — without first learning vim.
 
 > **Status: 0.0.1, early but usable.** `ted FILE` edits and saves files, with
-> selection, the system clipboard and syntax highlighting. Search is next.
+> selection, the system clipboard, syntax highlighting and search.
+> Replace (`Ctrl+H`) and the command palette are next.
 > The vision and roadmap are in [PLAN.md](PLAN.md) (Russian).
 
 ## Goals
@@ -69,6 +70,8 @@ build/ted path/to/file   # a missing file is created on the first save
 | `Shift`+any movement, `Ctrl+A`, `Esc` | select, select all, clear the selection |
 | `Ctrl+C`, `Ctrl+X`, `Ctrl+V` | copy, cut, paste; without a selection — the whole line |
 | `Tab`, `Shift+Tab` on a selection | indent / outdent the selected lines |
+| `Ctrl+F` | find: matches are highlighted as you type; `Enter` / `Shift+Enter` (or `↓` / `↑`) next / previous, `Alt+C` match case, `Alt+W` whole word, `Esc` closes and keeps the match selected |
+| `F3`, `Shift+F3` | find the next / previous match again |
 | `Ctrl+S` | save |
 | `Ctrl+Z`, `Ctrl+Y` or `Ctrl+Shift+Z` | undo, redo |
 | `Ctrl+Q` | quit (asks first if there are unsaved changes) |
@@ -111,6 +114,7 @@ shortcut "doesn't work" in a particular terminal or inside tmux.
 | `src/editor.c` | The editor: cursor movement, editing commands, saving, the status bar. Pure logic driven by input events, so it is unit-tested without a terminal; `editor_run` connects it to the real one. |
 | `src/syntax.c` | Syntax highlighting engine: reads language descriptions (`runtime/syntax/*.syntax`, compiled in; `~/.config/ted/syntax/`, loaded at start) and splits a line into coloured spans. |
 | `src/highlight.c` | Incremental highlighting: caches the comment/string state at each line start and recomputes only from the edited line. |
+| `src/search.c` | Find: matches in a flat snapshot of the buffer (reused while the text does not change), smart case including Cyrillic, Greek and Latin-1, whole words. |
 | `src/clipboard.c` | System clipboard: OSC 52 and local tools (run with a timeout, never touching the terminal). |
 | `src/utf8.c` | UTF-8 encoding/decoding and terminal character widths. |
 | `src/util.c` | `xmalloc`, `fatal`, bounded `bprintf`. |

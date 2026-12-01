@@ -520,3 +520,7 @@ bool buffer_take_change(Buffer *b, size_t *from) {
     b->changed_from = SIZE_MAX;
     return true;
 }
+
+size_t buffer_version(const Buffer *b) {
+    return b->version;
+}

@@ -100,6 +100,9 @@ bool buffer_is_modified(const Buffer *b);
  * false if nothing changed. Used by the highlighter to know which lines to
  * re-highlight: everything before that offset is untouched. */
 bool buffer_take_change(Buffer *b, size_t *from);
+
+/* Changes every time the text changes: lets caches tell whether they are stale. */
+size_t buffer_version(const Buffer *b);
 void buffer_mark_saved(Buffer *b);
 
 #endif
