@@ -10,7 +10,8 @@ enum {
     TERM_PASTE = 1u << 2,      /* bracketed paste */
     TERM_FOCUS = 1u << 3,      /* focus in/out events */
     TERM_EXT_KEYS = 1u << 4,   /* kitty keyboard protocol + xterm modifyOtherKeys */
-    TERM_ALL = 0x1Fu,
+    TERM_BAR_CURSOR = 1u << 5, /* thin bar cursor, like GUI editors */
+    TERM_ALL = 0x3Fu,
 };
 
 /*

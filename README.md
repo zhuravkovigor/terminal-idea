@@ -12,9 +12,9 @@ No modes, nothing to memorise.
 It is for people who want the speed and reach of a terminal editor — over SSH,
 inside containers, in tmux — without first learning vim.
 
-> **Status: 0.0.1, early foundation.** The terminal layer, input decoder, text
-> buffer with undo/redo and the screen renderer are done. `ted FILE` opens a
-> read-only, scrollable preview; editing is the next step.
+> **Status: 0.0.1, early but usable.** `ted FILE` edits and saves files.
+> Selection and the clipboard (`Shift+arrows`, `Ctrl+C`/`Ctrl+V`) are next,
+> then syntax highlighting.
 > The vision and roadmap are in [PLAN.md](PLAN.md) (Russian).
 
 ## Goals
@@ -58,11 +58,21 @@ In an emergency: `git push --no-verify`.
 ## Usage
 
 ```bash
-build/ted path/to/file   # read-only preview for now
+build/ted path/to/file   # a missing file is created on the first save
 ```
 
-Scroll with the arrows, `PgUp`/`PgDn`, `Ctrl+Home`/`Ctrl+End` or the mouse
-wheel; `Ctrl+Q` quits.
+| Keys | Action |
+|---|---|
+| arrows, `Home`/`End`, `PgUp`/`PgDn` | move (`Home` toggles between the first non-blank character and column 1) |
+| `Ctrl+←`/`Ctrl+→`, `Ctrl+Home`/`Ctrl+End` | move by word / to the start or end of the file |
+| `Backspace`/`Delete`, `Ctrl+Backspace`/`Ctrl+Delete` | delete a character / a word |
+| `Enter`, `Tab`, `Shift+Tab` | new line keeping the indentation, indent, outdent |
+| `Ctrl+S` | save |
+| `Ctrl+Z`, `Ctrl+Y` or `Ctrl+Shift+Z` | undo, redo |
+| `Ctrl+Q` | quit (asks first if there are unsaved changes) |
+| mouse | click to place the cursor, wheel to scroll; paste from the terminal works |
+
+Tabs vs. spaces and LF vs. CRLF line endings are detected from the file.
 
 ## Key tester
 
@@ -83,7 +93,8 @@ shortcut "doesn't work" in a particular terminal or inside tmux.
 | `src/buffer.c` | Text storage: a piece table kept in a balanced tree (treap). Insert, delete and line lookup in O(log n); file loading and atomic saving. |
 | `src/undo.c` | Undo/redo. Each change is stored as a swap of pieces, so history never copies text. Typing is grouped by word, Backspace runs by run, and callers can group arbitrary edits. |
 | `src/render.c` | Screen renderer: the UI draws each frame into a cell grid; only the cells that changed since the last frame are sent to the terminal, inside a synchronized update (no flicker). Handles wide CJK/emoji characters and combining marks. |
-| `src/editor.c` | The editor loop: reads input, updates state, draws the frame. Currently a read-only viewer with line numbers and a status bar. |
+| `src/layout.c` | Lays a line out on screen columns: tabs, wide characters, grapheme clusters (the cursor never lands inside "é" or an emoji sequence), word boundaries. |
+| `src/editor.c` | The editor: cursor movement, editing commands, saving, the status bar. Pure logic driven by input events, so it is unit-tested without a terminal; `editor_run` connects it to the real one. |
 | `src/utf8.c` | UTF-8 encoding/decoding and terminal character widths. |
 | `src/util.c` | `xmalloc`, `fatal`, bounded `bprintf`. |
 | `src/main.c` | Entry point, `--keys`. |

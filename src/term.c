@@ -120,7 +120,7 @@ static void append(char *dst, size_t cap, size_t *len, const char *s) {
 void term_setup(unsigned f) {
     /* The Linux VT misinterprets the CSI > ... sequences (e.g. as SGR). */
     const char *term = getenv("TERM");
-    if (term && strcmp(term, "linux") == 0) f &= ~(unsigned)TERM_EXT_KEYS;
+    if (term && strcmp(term, "linux") == 0) f &= ~(unsigned)(TERM_EXT_KEYS | TERM_BAR_CURSOR);
 
     char on[256];
     size_t on_len = 0;
@@ -128,6 +128,7 @@ void term_setup(unsigned f) {
     if (f & TERM_MOUSE) append(on, sizeof on, &on_len, "\x1b[?1000h\x1b[?1002h\x1b[?1006h");
     if (f & TERM_PASTE) append(on, sizeof on, &on_len, "\x1b[?2004h");
     if (f & TERM_FOCUS) append(on, sizeof on, &on_len, "\x1b[?1004h");
+    if (f & TERM_BAR_CURSOR) append(on, sizeof on, &on_len, "\x1b[6 q");
     /* kitty: push "disambiguate" flag; xterm: modifyOtherKeys level 1.
      * Pushed after the alt screen because kitty keeps a stack per screen. */
     if (f & TERM_EXT_KEYS) append(on, sizeof on, &on_len, "\x1b[>4;1m\x1b[>1u");
@@ -136,6 +137,7 @@ void term_setup(unsigned f) {
     char off[sizeof restore_seq];
     size_t off_len = 0;
     if (f & TERM_EXT_KEYS) append(off, sizeof off, &off_len, "\x1b[<u\x1b[>4;0m");
+    if (f & TERM_BAR_CURSOR) append(off, sizeof off, &off_len, "\x1b[0 q");
     if (f & TERM_FOCUS) append(off, sizeof off, &off_len, "\x1b[?1004l");
     if (f & TERM_PASTE) append(off, sizeof off, &off_len, "\x1b[?2004l");
     if (f & TERM_MOUSE) append(off, sizeof off, &off_len, "\x1b[?1006l\x1b[?1002l\x1b[?1000l");

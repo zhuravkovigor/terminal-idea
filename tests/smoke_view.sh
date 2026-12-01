@@ -1,6 +1,6 @@
 #!/bin/sh
 # End-to-end check of `ted FILE` in a real pseudo-terminal: the file is drawn,
-# scrolling works, Ctrl+Q quits and the terminal is restored.
+# paging works, Ctrl+Q quits and the terminal is restored.
 # Needs util-linux `script` (Linux).
 set -eu
 
@@ -55,18 +55,18 @@ out=$(run '' "$dir/sample.txt")
 check "$(screen)" "  1 first line" "file contents drawn with line numbers"
 check "$(screen)" "  2 вторая строка" "UTF-8 text drawn"
 check "$(screen)" "  3 漢字 and 😀" "wide characters drawn"
-check "$(screen)" "sample.txt  61 lines" "status bar shows the file name"
+check "$(screen)" "sample.txt" "status bar shows the file name"
 check "$out" "${ESC}[?1049h" "alternate screen entered"
 check "$out" "${ESC}[?1049l" "alternate screen left on exit"
 
 out=$(run "${ESC}[6~${ESC}[6~" "$dir/sample.txt")
 check "$(screen | head -n 1)" " 21 line number 21" "PageDown scrolls by a page"
-check "$(screen)" "Ln 21-31" "status bar shows the visible lines"
+check "$(screen)" "Ln 21, Col 1" "status bar shows the cursor position"
 
 out=$(run '' "$dir/new-file.txt")
 check "$(screen)" "[new file]" "missing file opens as a new file"
-[ ! -e "$dir/new-file.txt" ] && echo "ok    viewing does not create the file" ||
-    { echo "FAIL  viewing created the file"; fail=1; }
+[ ! -e "$dir/new-file.txt" ] && echo "ok    opening does not create the file" ||
+    { echo "FAIL  opening created the file"; fail=1; }
 
 if [ "$fail" -ne 0 ]; then
     echo "--- last screen:"
